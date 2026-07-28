@@ -143,6 +143,20 @@ func prettyHost(_ host: String?) -> String? {
     return label.isEmpty ? nil : label.prefix(1).uppercased() + label.dropFirst()
 }
 
+/// A catalogued store product — lightweight entry, no image bytes (webapp's catalog records).
+struct CatalogEntry: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String?
+    var image: String?       // cover image URL, loaded through /api/import?img=
+    var albumUrl: String?
+    var category: String?
+    var drawer: String?
+    var host: String?
+    var storeUrl: String?    // local only — the webapp's sync shape drops it too
+    var createdAt: Double
+    var updatedAt: Double?
+}
+
 struct LookItemRef: Codable, Equatable {
     var id: String
     var cat: String

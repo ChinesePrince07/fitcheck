@@ -83,15 +83,13 @@ struct GeneratingView: View {
 struct ReelView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    let fresh: [String]?           // just-generated batch → "Fresh · 1 of 2" mode
-    let startId: String?
+    let fresh: [String]            // the just-generated batch — the only thing this viewer shows
 
     @State private var currentId: String = ""
     @State private var showDocket = false
 
     private var reelLooks: [Look] {
-        if let fresh { return store.looks.filter { fresh.contains($0.id) } }
-        return store.looks
+        store.looks.filter { fresh.contains($0.id) }
     }
     private var currentLook: Look? { reelLooks.first { $0.id == currentId } }
     private var position: Int {
@@ -134,7 +132,7 @@ struct ReelView: View {
             }
         }
         .onAppear {
-            currentId = startId ?? reelLooks.first?.id ?? ""
+            currentId = reelLooks.first?.id ?? ""
         }
         .sheet(isPresented: $showDocket) {
             if let look = currentLook { DocketView(look: look) }
@@ -147,7 +145,7 @@ struct ReelView: View {
                 .font(.system(size: 17))
                 .foregroundStyle(.white)
             Spacer()
-            Text(fresh != nil ? "Fresh · \(position) of \(reelLooks.count)" : "All · \(reelLooks.count)")
+            Text("Fresh · \(position) of \(reelLooks.count)")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.white.opacity(0.8))
             Spacer()
@@ -182,25 +180,19 @@ struct ReelView: View {
                 .padding(.bottom, 14)
             }
 
-            if fresh == nil {
-                filmstrip.padding(.bottom, 16)
-            }
-
             HStack(spacing: 10) {
                 Button { showDocket = true } label: {
-                    Text(fresh != nil ? "Keep it" : "Details")
+                    Text("Keep it")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(T.tint, in: RoundedRectangle(cornerRadius: 14))
                 }
                 Button { toss() } label: {
-                    Text(fresh != nil ? "Toss it" : "Toss")
+                    Text("Toss it")
                         .font(.system(size: 17))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: 50)
-                        .frame(maxWidth: fresh != nil ? .infinity : nil)
+                        .frame(maxWidth: .infinity, minHeight: 50)
                         .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.42), lineWidth: 1))
                 }
@@ -215,29 +207,6 @@ struct ReelView: View {
                                    .init(color: .black.opacity(0.85), location: 1)],
                            startPoint: .top, endPoint: .bottom)
         )
-    }
-
-    /// The contact sheet — every look, current one ringed, tap to jump.
-    private var filmstrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(reelLooks) { look in
-                    ItemThumb(id: look.id, maxDim: 220)
-                        .frame(width: 58, height: 76)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(look.id == currentId ? T.tint : .clear, lineWidth: 2.5))
-                        .contentShape(Rectangle())
-                        .onTapGesture { currentId = look.id }
-                }
-                Button { dismiss() } label: {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
-                        .frame(width: 58, height: 76)
-                        .overlay(Text("＋").font(.system(size: 22, weight: .medium)).foregroundStyle(T.tint))
-                }
-            }
-        }
     }
 
     private func lookItems(_ look: Look) -> [Item] {

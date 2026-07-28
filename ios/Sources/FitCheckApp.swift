@@ -32,8 +32,8 @@ struct RootView: View {
         }
         .fullScreenCover(isPresented: $store.showGenerating) { GeneratingView() }
         .fullScreenCover(isPresented: $store.showReel) {
-            ReelView(fresh: store.reelFresh, startId: store.reelStartId)
-                .onDisappear { store.reelFresh = nil; store.reelStartId = nil }
+            ReelView(fresh: store.reelFresh ?? [])
+                .onDisappear { store.reelFresh = nil }
         }
         .sheet(item: $store.tourDocketLook) { look in DocketView(look: look) }
         .onChange(of: scenePhase) { _, phase in

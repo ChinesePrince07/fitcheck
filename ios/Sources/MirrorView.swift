@@ -49,6 +49,7 @@ struct MirrorView: View {
         .sheet(item: $store.closetCat) { ref in ClosetView(catKey: ref.key) }
         .sheet(isPresented: $showBackdrops) { BackdropSheet() }
         .sheet(isPresented: $store.showYou) { YouView() }
+        .sheet(isPresented: $store.showStores) { StoresView() }
         .alert("Couldn't make the look", isPresented: Binding(
             get: { store.lastGenError != nil },
             set: { if !$0 { store.lastGenError = nil } }
@@ -84,10 +85,9 @@ struct MirrorView: View {
             Spacer()
             HStack(spacing: 8) {
                 Button {
-                    store.reelStartId = store.looks.first?.id
-                    store.showReel = true
+                    store.showStores = true
                 } label: {
-                    Text("Reel · \(store.looks.count)")
+                    Text(store.catalog.isEmpty ? "Stores" : "Stores · \(store.catalog.count)")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Color(light: 0xf2f0ea, dark: 0xf2f0ea))
                         .padding(.horizontal, 14)
@@ -95,8 +95,6 @@ struct MirrorView: View {
                         .background(.black.opacity(0.3), in: Capsule())
                         .overlay(Capsule().strokeBorder(.white.opacity(0.45), lineWidth: 1))
                 }
-                .disabled(store.looks.isEmpty)
-                .opacity(store.looks.isEmpty ? 0.5 : 1)
 
                 Button { store.showYou = true } label: {
                     Group {

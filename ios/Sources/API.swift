@@ -241,6 +241,54 @@ enum API {
         return data
     }
 
+    /// One page of a Yupoo store/category — the webapp's whole-store cataloguing flow.
+    struct StorePageResult {
+        var host: String?
+        var items: [StoreItem]
+    }
+    struct StoreItem {
+        var name: String?
+        var image: String?
+        var albumUrl: String?
+        var category: String?
+    }
+
+    static func importStorePage(_ storeUrl: String, page: Int) async throws -> StorePageResult {
+        guard var u = URLComponents(string: storeUrl) else { throw Failure(message: "Bad store link.") }
+        var q = (u.queryItems ?? []).filter { $0.name != "page" }
+        q.append(URLQueryItem(name: "page", value: String(page)))
+        u.queryItems = q
+        var comps = URLComponents(url: base.appendingPathComponent("api/import"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "store", value: u.url?.absoluteString ?? storeUrl)]
+        let (data, _) = try await session.data(from: comps.url!)
+        let json = dict(data)
+        guard json["ok"] as? Bool == true else { throw Failure(message: "Couldn't read that store page.") }
+        let items = ((json["items"] as? [[String: Any]]) ?? []).map {
+            StoreItem(name: $0["name"] as? String, image: $0["image"] as? String,
+                      albumUrl: $0["albumUrl"] as? String, category: $0["category"] as? String)
+        }
+        return StorePageResult(host: (json["store"] as? [String: Any])?["host"] as? String, items: items)
+    }
+
+    /// Ask the cheap vision model which category a garment photo is (port of classifyGarment).
+    static func classifyGarment(dataURL: String) async -> String? {
+        let keys = CATS.filter { $0.key != "hair" }.map { $0.key }
+        let prompt = "Look at this clothing product photo. Which ONE category best fits the main garment or accessory? Reply with EXACTLY one of these words, nothing else: \(keys.joined(separator: ", ")). A complete outfit or set worn together => wholeset. If truly unclear => other."
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt], inlinePart(dataURL)]]],
+            "generationConfig": ["temperature": 0, "maxOutputTokens": 10],
+        ]
+        for model in ["gemini-2.5-flash-lite", "gemini-2.5-flash"] {   // 2nd is fallback if the 1st is busy
+            guard let (data, http) = try? await postJSON("api/generate", body: ["model": model, "body": body]),
+                  http.statusCode == 200 else { continue }
+            let json = dict(data)
+            let parts = (((json["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]]) ?? []
+            let txt = parts.compactMap { $0["text"] as? String }.joined().lowercased()
+            if let hit = keys.first(where: { txt.range(of: "\\b\($0)\\b", options: .regularExpression) != nil }) { return hit }
+        }
+        return nil
+    }
+
     // MARK: - Sync
 
     /// POSTs the local library, returns the merged one. Contract of /api/sync (metadata only).

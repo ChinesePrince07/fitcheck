@@ -52,6 +52,14 @@ enum DemoTour {
             }
         }
         store.looks.sort { $0.createdAt > $1.createdAt }
+
+        // a few catalogued store entries (image URLs are fake — tiles show placeholders)
+        for (i, n) in ["P1350suit - 116144", "P690 loafers", "A88 overshirt", "T204 knit", "B12 belt", "S77 runner"].enumerated() {
+            store.catalog.append(CatalogEntry(id: "demo-cat-\(i)", name: n, image: "https://example.invalid/\(i).jpg",
+                                              albumUrl: "https://x.yupoo.com/albums/demo-\(i)", category: "other",
+                                              drawer: i < 4 ? "Summer fits" : "", host: "x.yupoo.com",
+                                              storeUrl: nil, createdAt: nowMs() - Double(i) * 60_000, updatedAt: nil))
+        }
         store.persist()
     }
 
@@ -90,18 +98,16 @@ enum DemoTour {
         await settle()
 
         store.reelFresh = store.looks.prefix(2).map { $0.id }
-        store.reelStartId = nil
         store.showReel = true
         await settle()
-        snap("06-reel-fresh")
+        snap("06-fresh-look")
         store.showReel = false
         await settle()
 
-        store.reelFresh = nil
-        store.showReel = true
+        store.showStores = true
         await settle()
-        snap("07-reel-all")
-        store.showReel = false
+        snap("07-stores")
+        store.showStores = false
         await settle()
 
         store.tourDocketLook = store.looks.first

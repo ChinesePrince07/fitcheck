@@ -110,12 +110,13 @@ final class Store: ObservableObject {
     @Published var backdrop: String?
     @Published var genProgress: GenProgress?
     @Published var showGenerating = false        // full-screen "making look" cover
-    @Published var showReel = false              // full-screen reel (look viewer)
-    @Published var reelFresh: [String]?          // just-generated batch ids → "Fresh · 1 of 2" mode
-    @Published var reelStartId: String?          // look to open the reel on
+    @Published var showReel = false              // fresh-look viewer after a run
+    @Published var reelFresh: [String]?          // the just-generated batch ids
     @Published var lastGenError: String?         // surfaced as an alert on the mirror
     @Published var closetCat: CatRef?            // closet sheet (which slot's decision)
     @Published var showYou = false               // the You settings sheet
+    @Published var showStores = false            // the store catalogue sheet
+    @Published var catalog: [CatalogEntry] = []  // lightweight store entries, synced like the webapp
     @Published var tourDocketLook: Look?         // screenshot tour only
     @Published var lastSynced: Date?
     @Published var syncStatus: String?
@@ -154,6 +155,7 @@ final class Store: ObservableObject {
         var photos: [PersonPhoto] = []
         var items: [Item] = []
         var looks: [Look] = []
+        var catalog: [CatalogEntry]?
         var pendingDeleted: [String] = []
     }
 
@@ -167,6 +169,7 @@ final class Store: ObservableObject {
             photos = f.photos.sorted { $0.createdAt < $1.createdAt }
             items = f.items.sorted { $0.createdAt < $1.createdAt }
             looks = f.looks.sorted { $0.createdAt > $1.createdAt }
+            catalog = (f.catalog ?? []).sorted { $0.createdAt < $1.createdAt }
             pendingDeleted = Set(f.pendingDeleted)
         }
         activePhotoId = UserDefaults.standard.string(forKey: "fitcheck.activePhoto")
@@ -175,7 +178,7 @@ final class Store: ObservableObject {
     }
 
     func persist() {
-        let f = StoreFile(photos: photos, items: items, looks: looks, pendingDeleted: Array(pendingDeleted))
+        let f = StoreFile(photos: photos, items: items, looks: looks, catalog: catalog, pendingDeleted: Array(pendingDeleted))
         if let data = try? JSONEncoder().encode(f) { try? data.write(to: storeURL) }
     }
 
@@ -394,9 +397,8 @@ final class Store: ObservableObject {
         genProgress = nil
         showGenerating = false
         if !batch.isEmpty {
-            // open the fresh reel even if the user backed out to the mirror mid-run
+            // open the fresh-look viewer even if the user backed out to the mirror mid-run
             reelFresh = batch
-            reelStartId = nil        // nil → the reel opens on page 1 (newest first)
             showReel = true
         } else if let err = errors.last {
             lastGenError = err       // an all-failure run must not end silently
@@ -416,6 +418,63 @@ final class Store: ObservableObject {
         ImageStore.delete(id)
         looks.removeAll { $0.id == id }
         persist()
+    }
+
+    // MARK: the store catalogue (port of importStoreFromUrl / materializeCatalog)
+
+    /// Paginate a Yupoo store/category into lightweight catalogue entries. Returns entries added.
+    func importStore(_ raw: String, drawer: String) async -> (added: Int, failed: Bool) {
+        var seen = Set(catalog.compactMap { $0.albumUrl })
+        var added = 0
+        var failed = false
+        for page in 1...40 {
+            var result: API.StorePageResult?
+            for _ in 0..<3 where result == nil {          // one flaky fetch must not abort the store
+                result = try? await API.importStorePage(raw, page: page)
+                if result == nil { try? await Task.sleep(nanoseconds: 700_000_000) }
+            }
+            guard let result else { failed = true; break }
+            if result.items.isEmpty { break }             // past the last page
+            var fresh: [CatalogEntry] = []
+            for it in result.items {
+                guard let album = it.albumUrl, !seen.contains(album) else { continue }
+                seen.insert(album)
+                fresh.append(CatalogEntry(id: UUID().uuidString, name: it.name, image: it.image,
+                                          albumUrl: album, category: it.category ?? "other", drawer: drawer,
+                                          host: result.host, storeUrl: raw, createdAt: nowMs(), updatedAt: nowMs()))
+            }
+            catalog.append(contentsOf: fresh)             // persist per page — survives interruption
+            added += fresh.count
+            persist()
+            if catalog.count >= 3000 { break }            // safety cap
+        }
+        if added > 0 { scheduleSync() }
+        return (added, failed)
+    }
+
+    /// Pull one catalogued item's cover, classify it by image, add it to the wardrobe.
+    func materialize(_ entry: CatalogEntry) async throws {
+        guard let albumUrl = entry.albumUrl,
+              !items.contains(where: { $0.source?.url == albumUrl }) else { return }
+        let raw = try await API.fetchImportImage(entry.image ?? "")
+        guard let ui = UIImage(data: raw), let out = resizedJPEG(ui, maxDim: ITEM_MAX_DIM) else {
+            throw API.Failure(message: "Couldn't read that image.")
+        }
+        let dataURL = "data:image/jpeg;base64," + out.data.base64EncodedString()
+        let cat = await API.classifyGarment(dataURL: dataURL) ?? entry.category ?? "other"   // image beats the coded title
+        addItem(ui, cat: cat, name: entry.name, imageUrl: entry.image,
+                source: SourceInfo(name: entry.name, price: nil, currency: nil, host: entry.host, url: albumUrl))
+    }
+
+    func hasInWardrobe(_ entry: CatalogEntry) -> Bool {
+        entry.albumUrl.map { url in items.contains { $0.source?.url == url } } ?? false
+    }
+
+    func deleteCatalogEntry(_ id: String) {
+        catalog.removeAll { $0.id == id }
+        pendingDeleted.insert(id)
+        persist()
+        scheduleSync()
     }
 
     // MARK: sync (metadata-only clothing library, same merge contract as the webapp)
@@ -446,8 +505,13 @@ final class Store: ObservableObject {
             return ["id": it.id, "cat": it.cat, "name": it.name ?? "", "imageUrl": it.imageUrl ?? "",
                     "source": src, "createdAt": it.createdAt, "updatedAt": it.updatedAt ?? it.createdAt]
         }
-        // catalog: [] is safe — the server merge UNIONS records, only tombstones delete
-        return ["v": 1, "catalog": [] as [Any], "items": itemDicts, "deleted": Array(pendingDeleted)]
+        // same catalog shape the webapp pushes (storeUrl is local-only there too)
+        let catDicts: [[String: Any]] = catalog.map { c in
+            ["id": c.id, "name": c.name ?? "", "image": c.image ?? "", "albumUrl": c.albumUrl ?? "",
+             "category": c.category ?? "other", "drawer": c.drawer ?? "", "host": c.host ?? "",
+             "createdAt": c.createdAt, "updatedAt": c.updatedAt ?? c.createdAt]
+        }
+        return ["v": 1, "catalog": catDicts, "items": itemDicts, "deleted": Array(pendingDeleted)]
     }
 
     private var syncing = false
@@ -471,6 +535,19 @@ final class Store: ObservableObject {
     }
 
     private func applyMergedLibrary(_ lib: [String: Any]) async {
+        // catalogue: replace local set with the merged one (webapp behavior), keeping local storeUrl
+        let oldStoreUrls = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0.storeUrl) })
+        if let mergedCat = lib["catalog"] as? [[String: Any]] {
+            catalog = mergedCat.compactMap { m in
+                guard let id = m["id"] as? String else { return nil }
+                return CatalogEntry(id: id, name: m["name"] as? String, image: m["image"] as? String,
+                                    albumUrl: m["albumUrl"] as? String, category: m["category"] as? String,
+                                    drawer: m["drawer"] as? String, host: m["host"] as? String,
+                                    storeUrl: oldStoreUrls[id] ?? nil,
+                                    createdAt: (m["createdAt"] as? Double) ?? nowMs(),
+                                    updatedAt: m["updatedAt"] as? Double)
+            }.sorted { $0.createdAt < $1.createdAt }
+        }
         let mergedItems = (lib["items"] as? [[String: Any]]) ?? []
         let mergedIds = Set(mergedItems.compactMap { $0["id"] as? String })
         // drop URL-backed local items deleted elsewhere
