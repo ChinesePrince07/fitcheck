@@ -453,6 +453,63 @@ final class Store: ObservableObject {
         return (added, failed)
     }
 
+    /// The category URL(s) a drawer came from — storeUrl when we have it, else rebuilt
+    /// from the album URL's referrercate/isSubCate params (synced-down entries).
+    private func drawerSources(_ drawer: String) -> [String] {
+        var urls: [String] = []
+        for c in catalog where (c.drawer ?? "") == drawer {
+            if let s = c.storeUrl {
+                if !urls.contains(s) { urls.append(s) }
+                continue
+            }
+            guard let album = c.albumUrl, let u = URLComponents(string: album),
+                  let cate = u.queryItems?.first(where: { $0.name == "referrercate" })?.value,
+                  let scheme = u.scheme, let host = u.host else { continue }
+            let uid = u.queryItems?.first(where: { $0.name == "uid" })?.value ?? "1"
+            let sub = u.queryItems?.first(where: { $0.name == "isSubCate" })?.value ?? "false"
+            let src = "\(scheme)://\(host)/categories/\(cate)?uid=\(uid)&isSubCate=\(sub)"
+            if !urls.contains(src) { urls.append(src) }
+        }
+        return urls
+    }
+
+    /// Stores restock constantly — re-read every drawer's source and append what's new.
+    /// New albums land at the FRONT on Yupoo, so a source stops once a whole page is known.
+    func refreshCatalog() async -> (added: Int, failed: Bool) {
+        guard !catalog.isEmpty else { return (0, false) }
+        var seen = Set(catalog.compactMap { $0.albumUrl })
+        var added = 0
+        var failed = false
+        for drawer in currentDrawers() {
+            for src in drawerSources(drawer) {
+                pageLoop: for page in 1...40 {
+                    var result: API.StorePageResult?
+                    for _ in 0..<3 where result == nil {
+                        result = try? await API.importStorePage(src, page: page)
+                        if result == nil { try? await Task.sleep(nanoseconds: 700_000_000) }
+                    }
+                    guard let result else { failed = true; break pageLoop }   // flaky source — try next
+                    if result.items.isEmpty { break }                         // past the last page
+                    var fresh: [CatalogEntry] = []
+                    for it in result.items {
+                        guard let album = it.albumUrl, !seen.contains(album) else { continue }
+                        seen.insert(album)
+                        fresh.append(CatalogEntry(id: UUID().uuidString, name: it.name, image: it.image,
+                                                  albumUrl: album, category: it.category ?? "other", drawer: drawer,
+                                                  host: result.host, storeUrl: src, createdAt: nowMs(), updatedAt: nowMs()))
+                    }
+                    if fresh.isEmpty { break }   // whole page already known — nothing newer behind it
+                    catalog.append(contentsOf: fresh)
+                    added += fresh.count
+                    persist()
+                    if catalog.count >= 6000 { break }
+                }
+            }
+        }
+        if added > 0 { scheduleSync() }
+        return (added, failed)
+    }
+
     /// Pull one catalogued item's cover, classify it by image, add it to the wardrobe.
     func materialize(_ entry: CatalogEntry) async throws {
         guard let albumUrl = entry.albumUrl,

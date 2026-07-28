@@ -33,9 +33,9 @@ struct ClosetView: View {
                         .font(.system(size: 14))
                         .foregroundStyle(T.label2)
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, 18)
 
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 22) {
                         ForEach(store.itemsIn(catKey)) { item in
                             gridCard(item)
                         }

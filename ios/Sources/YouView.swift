@@ -26,7 +26,7 @@ struct YouView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 30) {
                     section("Photos of you") {
                         PersonPhotosGrid()
                     } footer: {
