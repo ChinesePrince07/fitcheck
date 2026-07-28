@@ -6,3 +6,6 @@ config.js
 test/
 docs/
 README.md
+
+# native iPhone app — built on the Mac, never deployed to the web
+ios/
