@@ -64,11 +64,7 @@ struct MirrorView: View {
     private var topBar: some View {
         HStack {
             HStack(spacing: 9) {
-                Text("F")
-                    .font(.system(size: 18, weight: .black))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(T.tint)
+                Crest(size: 30, hole: T.paper)
                 Text("FITCHECK")
                     .font(.system(size: 17, weight: .black))
                     .tracking(0.5)

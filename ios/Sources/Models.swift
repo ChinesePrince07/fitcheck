@@ -220,6 +220,46 @@ func countWord(_ n: Int) -> String {
     return n < words.count ? words[n] : String(n)
 }
 
+// MARK: - The swing-tag crest (the universal icon, drawn native)
+
+struct TagShape: Shape {
+    func path(in r: CGRect) -> Path {
+        let c = r.width * 0.22   // corner clip, 123/560 of the tag width
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + c, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + c))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Mini swing tag — geometry from the icon master (560×750 tag, hole ⌀81 at 88, −8°).
+struct Crest: View {
+    var size: CGFloat = 30
+    var hole: Color = T.paper   // pass the backdrop colour so the punch reads as a hole
+
+    var body: some View {
+        let w = size * 0.72
+        let h = w * 750 / 560
+        ZStack {
+            TagShape().fill(T.tint)
+            Circle().fill(hole)
+                .frame(width: w * 0.145, height: w * 0.145)
+                .position(x: w / 2, y: h * 0.117)
+            Text("F")
+                .font(.system(size: h * 0.5, weight: .black))
+                .foregroundStyle(Color(light: 0xf2f0ea, dark: 0xf2f0ea))
+                .position(x: w / 2, y: h * 0.58)
+        }
+        .frame(width: w, height: h)
+        .rotationEffect(.degrees(-8))
+        .frame(width: size, height: h + 4)
+    }
+}
+
 // MARK: - Design tokens (FitCheck paper-and-ink palette, light/dark)
 
 extension Color {

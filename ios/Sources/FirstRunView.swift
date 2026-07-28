@@ -35,11 +35,7 @@ struct FirstRunView: View {
             VStack {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 9) {
-                        Text("F")
-                            .font(.system(size: 18, weight: .black))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(T.tint)
+                        Crest(size: 30, hole: Color(light: 0x141210, dark: 0x141210))
                         Text("FITCHECK")
                             .font(.system(size: 17, weight: .black))
                             .tracking(0.5)
