@@ -8,6 +8,7 @@ import SwiftUI
 
 struct GeneratingView: View {
     @EnvironmentObject var store: Store
+    @State private var phaseStart = Date()
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -36,9 +37,16 @@ struct GeneratingView: View {
                     .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
-                ProgressView(value: Double(prog?.done ?? 0), total: Double(max(prog?.total ?? 1, 1)))
-                    .tint(T.tint)
-                Text("About forty seconds each. Every look lands in your looks strip as it finishes — we'll nudge you when they're done.")
+                // completed looks + a ~40s time estimate within the current one,
+                // so the bar moves even on a single-look run
+                TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
+                    let done = Double(prog?.done ?? 0)
+                    let total = Double(max(prog?.total ?? 1, 1))
+                    let frac = min(timeline.date.timeIntervalSince(phaseStart) / 40.0, 0.93)
+                    ProgressView(value: min((done + frac) / total, 1))
+                        .tint(T.tint)
+                }
+                Text("About forty seconds each. Pocket the phone if you like — it keeps making looks in the background, and we'll nudge you when they're done.")
                     .font(.system(size: 16))
                     .foregroundStyle(.white.opacity(0.86))
                     .fixedSize(horizontal: false, vertical: true)
@@ -74,6 +82,7 @@ struct GeneratingView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 30)
         }
+        .onChange(of: store.genProgress?.done) { _, _ in phaseStart = Date() }
         .interactiveDismissDisabled()
     }
 }
@@ -89,6 +98,8 @@ struct ReelView: View {
 
     @State private var currentId: String = ""
     @State private var showDocket = false
+    @State private var hideChrome = false      // tap the picture to view it clean
+    @State private var savedFlash = false
 
     private var reelLooks: [Look] {
         store.looks.filter { ids.contains($0.id) }
@@ -126,12 +137,17 @@ struct ReelView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
             .ignoresSafeArea()
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.2)) { hideChrome.toggle() }
+            }
 
             VStack {
                 topBar
                 Spacer()
                 bottomBar
             }
+            .opacity(hideChrome ? 0 : 1)
+            .allowsHitTesting(!hideChrome)
         }
         .onAppear {
             currentId = startId ?? reelLooks.first?.id ?? ""
@@ -151,9 +167,16 @@ struct ReelView: View {
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.white.opacity(0.8))
             Spacer()
-            Button("Details") { showDocket = true }
-                .font(.system(size: 17))
-                .foregroundStyle(.white)
+            HStack(spacing: 18) {
+                Button { saveToPhotos() } label: {
+                    Image(systemName: savedFlash ? "checkmark" : "square.and.arrow.down")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.white)
+                }
+                Button("Details") { showDocket = true }
+                    .font(.system(size: 17))
+                    .foregroundStyle(.white)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
@@ -237,6 +260,13 @@ struct ReelView: View {
         else if cal.isDateInYesterday(d) { day = "yesterday" }
         else { day = d.formatted(.dateTime.weekday(.wide).day().month()) }
         return "Made \(day)" + (look.hairPreset != nil || look.backdrop != nil ? " · restyled" : "")
+    }
+
+    private func saveToPhotos() {
+        guard let ui = ImageStore.load(currentId) else { return }
+        UIImageWriteToSavedPhotosAlbum(ui, nil, nil, nil)
+        savedFlash = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { savedFlash = false }
     }
 
     private func toss() {

@@ -3,9 +3,20 @@
    Two surfaces total: the mirror and the reel. */
 
 import SwiftUI
+import UIKit
+
+/// Hands the background-URLSession wake completion handler to GenSession.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        GenSession.shared.backgroundCompletionHandler = completionHandler
+    }
+}
 
 @main
 struct FitCheckApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = Store()
 
     var body: some Scene {

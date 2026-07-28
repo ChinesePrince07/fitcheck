@@ -119,56 +119,38 @@ enum API {
         let size: String
     }
 
-    /// Primary: GPT Image 2 (low) via the router proxy. Fallback: Nano Banana Pro.
-    static func generateLook(personDataURL: String, personW: Int, personH: Int,
-                             itemDataURLs: [String], prompt: String) async throws -> GenResult {
-        do {
-            let size = openaiSize(w: personW, h: personH)
-            let data = try await openaiGenerate(prompt: prompt, images: [personDataURL] + itemDataURLs, size: size)
-            return GenResult(imageData: data, model: GPT_MODEL, size: "\(size) · \(GPT_QUALITY)")
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let e as URLError where e.code == .cancelled {
-            throw CancellationError()
-        } catch {
-            // router down or refused → Nano Banana Pro so the user never ends up with nothing
-            let data = try await geminiGenerate(prompt: prompt, images: [personDataURL] + itemDataURLs,
-                                                aspect: nearestAspect(w: personW, h: personH))
-            return GenResult(imageData: data, model: BEST_MODEL, size: BEST_IMAGE_SIZE)
-        }
+    // Generation runs on a background URLSession (GenSession) so it survives the app
+    // being suspended or killed. API provides the request bodies and response parsers.
+
+    static func openaiBody(prompt: String, images: [String], size: String) -> [String: Any] {
+        ["model": GPT_MODEL, "quality": GPT_QUALITY, "prompt": prompt, "images": images, "size": size]
     }
 
-    private static func openaiGenerate(prompt: String, images: [String], size: String) async throws -> Data {
-        let body: [String: Any] = ["model": GPT_MODEL, "quality": GPT_QUALITY, "prompt": prompt, "images": images, "size": size]
-        let (data, http) = try await postJSON("api/openai-image", body: body)
-        let json = dict(data)
-        guard http.statusCode == 200 else {
-            let msg = ((json["error"] as? [String: Any])?["message"] as? String) ?? "Image router error \(http.statusCode)"
-            throw Failure(message: msg)
-        }
-        guard let dataUrl = json["dataUrl"] as? String else { throw Failure(message: "The router returned no image.") }
-        return try await decodeDataURL(dataUrl)
-    }
-
-    private static func geminiGenerate(prompt: String, images: [String], aspect: String) async throws -> Data {
+    /// Full {model, body} wrapper for /api/generate.
+    /// ponytail: no imageConfig-400 retry on this path — the schema settled; parse errors fall back to GPT's error text.
+    static func geminiBody(prompt: String, images: [String], aspect: String) -> [String: Any] {
         var parts: [[String: Any]] = [["text": prompt]]
         for img in images { parts.append(inlinePart(img)) }
-        func body(withImageConfig: Bool) -> [String: Any] {
-            var gen: [String: Any] = ["responseModalities": ["IMAGE", "TEXT"]]
-            if withImageConfig { gen["imageConfig"] = ["aspectRatio": aspect, "imageSize": BEST_IMAGE_SIZE] }
-            return ["contents": [["parts": parts]], "generationConfig": gen]
+        let gen: [String: Any] = ["responseModalities": ["IMAGE", "TEXT"],
+                                  "imageConfig": ["aspectRatio": aspect, "imageSize": BEST_IMAGE_SIZE]]
+        return ["model": BEST_MODEL, "body": ["contents": [["parts": parts]], "generationConfig": gen]]
+    }
+
+    /// → the router's dataUrl string (data: URI or an http URL).
+    static func parseOpenAI(data: Data, status: Int) throws -> String {
+        let json = dict(data)
+        guard status == 200 else {
+            throw Failure(message: ((json["error"] as? [String: Any])?["message"] as? String) ?? "Image router error \(status)")
         }
-        var (data, http) = try await postJSON("api/generate", body: ["model": BEST_MODEL, "body": body(withImageConfig: true)])
-        var json = dict(data)
-        let errMsg = ((json["error"] as? [String: Any])?["message"] as? String) ?? ""
-        // imageConfig schema was in flux mid-2026; retry once without it if that's what 400'd
-        if http.statusCode == 400 && errMsg.range(of: "imageconfig|image_config|aspect_ratio|aspectratio|image_size|imagesize", options: [.regularExpression, .caseInsensitive]) != nil {
-            (data, http) = try await postJSON("api/generate", body: ["model": BEST_MODEL, "body": body(withImageConfig: false)])
-            json = dict(data)
-        }
-        guard http.statusCode == 200 else {
+        guard let dataUrl = json["dataUrl"] as? String else { throw Failure(message: "The router returned no image.") }
+        return dataUrl
+    }
+
+    static func parseGemini(data: Data, status: Int) throws -> Data {
+        let json = dict(data)
+        guard status == 200 else {
             let msg = ((json["error"] as? [String: Any])?["message"] as? String) ?? ""
-            throw Failure(message: "API error \(http.statusCode)" + (msg.isEmpty ? "" : ": " + String(msg.prefix(180))))
+            throw Failure(message: "API error \(status)" + (msg.isEmpty ? "" : ": " + String(msg.prefix(180))))
         }
         if let block = (json["promptFeedback"] as? [String: Any])?["blockReason"] as? String {
             throw Failure(message: FINISH_MESSAGES[block] ?? "Request blocked (\(block)) — try a different photo or crop.")
@@ -183,22 +165,17 @@ enum API {
         return out   // last image part = final render (earlier ones can be Pro's interim "thinking" images)
     }
 
+    static func decodeDataURI(_ s: String) -> Data? {
+        guard s.hasPrefix("data:") else { return nil }
+        let b64 = s.split(separator: ",", maxSplits: 1).map(String.init).last ?? ""
+        return Data(base64Encoded: b64)
+    }
+
     private static func inlinePart(_ dataUrl: String) -> [String: Any] {
         let comps = dataUrl.split(separator: ",", maxSplits: 1).map(String.init)
         let head = comps.first ?? ""
         let mime = head.contains("image/png") ? "image/png" : "image/jpeg"
         return ["inlineData": ["mimeType": mime, "data": comps.count > 1 ? comps[1] : ""]]
-    }
-
-    private static func decodeDataURL(_ s: String) async throws -> Data {
-        if s.hasPrefix("data:") {
-            let b64 = s.split(separator: ",", maxSplits: 1).map(String.init).last ?? ""
-            guard let d = Data(base64Encoded: b64) else { throw Failure(message: "Bad image data.") }
-            return d
-        }
-        guard let url = URL(string: s) else { throw Failure(message: "Bad image URL.") }
-        let (d, _) = try await session.data(from: url)
-        return d
     }
 
     // MARK: - Import (shop link reader + image proxy)

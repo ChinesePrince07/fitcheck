@@ -123,11 +123,8 @@ final class Store: ObservableObject {
     @Published var syncStatus: String?
 
     var pendingDeleted: Set<String> = []
-    private var genTask: Task<Void, Never>?
     private var syncDebounce: Task<Void, Never>?
-    private var genNext = 0
     private var genBatchIds: [String] = []
-    private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
     // settings (UserDefaults)
     var syncSecret: String {
@@ -148,7 +145,11 @@ final class Store: ObservableObject {
         appearance == "light" ? .light : appearance == "dark" ? .dark : nil
     }
 
-    init() { load() }
+    init() {
+        load()
+        GenSession.shared.store = self
+        GenSession.shared.activate()   // re-attach to any generation that survived a kill
+    }
 
     // MARK: persistence
 
@@ -290,17 +291,14 @@ final class Store: ObservableObject {
         return s
     }
 
-    // MARK: generation (port of generate() — 3 concurrent, GPT primary, Gemini fallback)
+    // MARK: generation — background URLSession jobs (GPT primary, Gemini fallback)
 
-    var generating: Bool { genTask != nil }
+    var generating: Bool { genProgress != nil }
 
     func startGeneration() {
-        guard genTask == nil, let person = activePhoto, anySelection else { return }
+        guard genProgress == nil, let person = activePhoto, anySelection else { return }
         var combos = buildCombos()
         if combos.count > MAX_LOOKS_PER_RUN { combos = Array(combos.prefix(MAX_LOOKS_PER_RUN)) }
-        let notes = ""   // style notes live in the webapp; the phone flow keeps it simple
-        let bd = backdrop
-
         guard let personDataURL = ImageStore.dataURL(person.id) else { return }
         var itemDataURLs: [String: String] = [:]
         for combo in combos {
@@ -313,101 +311,101 @@ final class Store: ObservableObject {
         genProgress = GenProgress(done: 0, total: combos.count,
                                   currentLine: firstName.map { "Getting the \($0) onto you." } ?? "Making your look.")
         showGenerating = true
-        genNext = 0
         genBatchIds = []
-        if notifyEnabled {   // the mirror promises a nudge — ask the first time we could deliver one
+        if notifyEnabled {   // ask the first time we could deliver a nudge
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
 
-        // expiration handler ends the task before the watchdog kills the app (0x8badf00d)
-        bgTask = UIApplication.shared.beginBackgroundTask { [weak self] in
-            Task { @MainActor in
-                self?.stopGeneration()
-                self?.endBgTask()
+        let size = API.openaiSize(w: person.w, h: person.h)
+        let aspect = API.nearestAspect(w: person.w, h: person.h)
+        var staged: [(GenJobContext, URL)] = []
+        for combo in combos {
+            let lookId = UUID().uuidString
+            let prompt = API.buildPrompt(items: combo.items, notes: "", hairPreset: combo.hairPreset, backdrop: backdrop)
+            let images = [personDataURL] + combo.items.compactMap { itemDataURLs[$0.id] }
+            let openaiPath = GenSession.jobsDir.appendingPathComponent("\(lookId)-openai.json")
+            let geminiPath = GenSession.jobsDir.appendingPathComponent("\(lookId)-gemini.json")
+            do {
+                try JSONSerialization.data(withJSONObject: API.openaiBody(prompt: prompt, images: images, size: size)).write(to: openaiPath)
+                try JSONSerialization.data(withJSONObject: API.geminiBody(prompt: prompt, images: images, aspect: aspect)).write(to: geminiPath)
+            } catch {
+                genProgress?.errors.append("Couldn't stage the request.")
+                genProgress?.done += 1
+                continue
             }
+            let ctx = GenJobContext(lookId: lookId, items: combo.items.map { LookItemRef(id: $0.id, cat: $0.cat) },
+                                    hairPreset: combo.hairPreset, backdrop: backdrop, engine: "openai",
+                                    model: GPT_MODEL, size: "\(size) \u{00B7} \(GPT_QUALITY)", t0: nowMs(),
+                                    geminiBodyPath: geminiPath.path)
+            staged.append((ctx, openaiPath))
         }
-        genTask = Task { [weak self] in
-            await self?.runGeneration(combos: combos, person: person, personDataURL: personDataURL,
-                                      itemDataURLs: itemDataURLs, notes: notes, backdrop: bd)
-            await MainActor.run { self?.endBgTask() }
+        GenSession.shared.beginBatch(staged.map { $0.0.lookId })   // completion = this set draining
+        for (ctx, path) in staged {
+            GenSession.shared.submit(context: ctx, bodyPath: path, apiPath: "api/openai-image")
         }
-    }
-
-    private func endBgTask() {
-        if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid }
+        if staged.isEmpty { genAllDone() }   // nothing could even be staged
     }
 
     func stopGeneration() {
-        genTask?.cancel()
+        GenSession.shared.beginBatch([])   // late cancel events find nothing pending
+        GenSession.shared.cancelAll()
+        genProgress = nil                  // tear the run down NOW — finished looks stay in the lookbook
+        showGenerating = false
+        genBatchIds = []
     }
 
-    private func nextComboIndex(_ count: Int) -> Int? {
-        guard genNext < count else { return nil }
-        defer { genNext += 1 }
-        return genNext
-    }
+    // MARK: job outcomes (called by GenSession on the main queue)
 
-    private func runGeneration(combos: [Combo], person: PersonPhoto, personDataURL: String,
-                               itemDataURLs: [String: String], notes: String, backdrop: String?) async {
-        await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<min(3, combos.count) {
-                group.addTask { @MainActor [weak self] in
-                    guard let self else { return }
-                    while !Task.isCancelled, let idx = self.nextComboIndex(combos.count) {
-                        let combo = combos[idx]
-                        let prompt = API.buildPrompt(items: combo.items, notes: notes,
-                                                     hairPreset: combo.hairPreset, backdrop: backdrop)
-                        let urls = combo.items.compactMap { itemDataURLs[$0.id] }
-                        let t0 = Date()
-                        do {
-                            let res = try await API.generateLook(personDataURL: personDataURL,
-                                                                 personW: person.w, personH: person.h,
-                                                                 itemDataURLs: urls, prompt: prompt)
-                            // re-encode whatever came back (png/jpeg) as JPEG on disk
-                            guard let ui = UIImage(data: res.imageData),
-                                  let jpeg = ui.jpegData(compressionQuality: 0.92) else {
-                                throw API.Failure(message: "Unreadable image from the model.")
-                            }
-                            let look = Look(id: UUID().uuidString,
-                                            items: combo.items.map { LookItemRef(id: $0.id, cat: $0.cat) },
-                                            hairPreset: combo.hairPreset, backdrop: backdrop, notes: notes,
-                                            model: res.model, size: res.size,
-                                            ms: Date().timeIntervalSince(t0) * 1000, createdAt: nowMs())
-                            ImageStore.save(jpeg, id: look.id)
-                            self.looks.insert(look, at: 0)
-                            self.genBatchIds.append(look.id)
-                            self.persist()
-                            self.genProgress?.done += 1
-                            if let nxt = combos[safe: self.genNext]?.items.first?.displayName.lowercased() {
-                                self.genProgress?.currentLine = "Getting the \(nxt) onto you."
-                            }
-                        } catch is CancellationError {
-                            return
-                        } catch {
-                            self.genProgress?.errors.append(error.localizedDescription)
-                            self.genProgress?.done += 1
-                        }
-                    }
-                }
-            }
-            await group.waitForAll()
+    func genJobFinished(_ look: Look) {
+        looks.insert(look, at: 0)
+        genBatchIds.append(look.id)
+        persist()
+        if genProgress != nil {
+            genProgress?.done += 1
+        } else {
+            notifyLooksReady(1)   // woken from a kill — the run state is gone, nudge per look
         }
+    }
 
+    func genJobFailed(_ message: String) {
+        if genProgress != nil {
+            genProgress?.errors.append(message)
+            genProgress?.done += 1
+        } else {
+            // woken from a kill — failures must not vanish silently
+            lastGenError = message
+            if notifyEnabled, UIApplication.shared.applicationState != .active {
+                let content = UNMutableNotificationContent()
+                content.title = "A look didn't make it"
+                content.body = message
+                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            }
+        }
+    }
+
+    func genAllDone() {
+        guard genProgress != nil else {
+            genBatchIds = []
+            return
+        }
         let batch = genBatchIds
         let errors = genProgress?.errors ?? []
-        genTask = nil
         genProgress = nil
         showGenerating = false
         if !batch.isEmpty {
-            // open the fresh-look viewer even if the user backed out to the mirror mid-run
-            reelFresh = batch
-            showReel = true
+            // open the fresh-look viewer even if the user backed out to the mirror mid-run —
+            // unless they are already browsing the reel (retargeting a live reel breaks it;
+            // browse mode already includes the fresh looks)
+            if !showReel {
+                reelFresh = batch
+                showReel = true
+            }
         } else if let err = errors.last {
             lastGenError = err       // an all-failure run must not end silently
         }
         notifyLooksReady(batch.count)
+        genBatchIds = []
     }
-
     private func notifyLooksReady(_ n: Int) {
         guard n > 0, notifyEnabled, UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
