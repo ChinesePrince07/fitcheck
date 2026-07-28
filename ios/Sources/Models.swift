@@ -129,10 +129,18 @@ struct Item: Codable, Identifiable, Equatable {
     /// "£120 · Zara" • "Yours already" when it has no shop price
     var swingTag: String {
         if let m = moneyString(price: source?.price, currency: source?.currency) {
-            return [m, source?.host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            return [m, prettyHost(source?.host) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         return "Yours already"
     }
+}
+
+/// "www.uniqlo.com" → "Uniqlo" — swing tags carry a shop name, not a domain.
+func prettyHost(_ host: String?) -> String? {
+    guard var h = host?.trimmingCharacters(in: .whitespaces), !h.isEmpty else { return nil }
+    if h.hasPrefix("www.") { h = String(h.dropFirst(4)) }
+    let label = h.split(separator: ".").first.map(String.init) ?? h
+    return label.isEmpty ? nil : label.prefix(1).uppercased() + label.dropFirst()
 }
 
 struct LookItemRef: Codable, Equatable {

@@ -14,9 +14,9 @@ struct FirstRunView: View {
         ZStack {
             Color(light: 0x141210, dark: 0x141210).ignoresSafeArea()
 
-            // framing guides
+            // framing guides — kept clear of the header copy above and shutter below
             GeometryReader { geo in
-                let inset = CGRect(x: 46, y: 110, width: geo.size.width - 92, height: geo.size.height - 360)
+                let inset = CGRect(x: 46, y: 230, width: geo.size.width - 92, height: geo.size.height - 560)
                 Path { p in
                     let l = inset.minX, r = inset.maxX, t = inset.minY, b = inset.maxY, c: CGFloat = 34
                     p.move(to: CGPoint(x: l, y: t + c)); p.addLine(to: CGPoint(x: l, y: t)); p.addLine(to: CGPoint(x: l + c, y: t))

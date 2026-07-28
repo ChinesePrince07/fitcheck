@@ -35,8 +35,13 @@ struct RootView: View {
             ReelView(fresh: store.reelFresh, startId: store.reelStartId)
                 .onDisappear { store.reelFresh = nil; store.reelStartId = nil }
         }
+        .sheet(item: $store.tourDocketLook) { look in DocketView(look: look) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, store.syncEnabled { Task { await store.syncNow(silent: true) } }
+        }
+        .task {
+            if DemoTour.shotsRequested { await DemoTour.run(store) }
+            else if DemoTour.demoRequested { DemoTour.seed(store) }
         }
     }
 }

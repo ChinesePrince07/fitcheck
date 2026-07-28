@@ -114,6 +114,9 @@ final class Store: ObservableObject {
     @Published var reelFresh: [String]?          // just-generated batch ids → "Fresh · 1 of 2" mode
     @Published var reelStartId: String?          // look to open the reel on
     @Published var lastGenError: String?         // surfaced as an alert on the mirror
+    @Published var closetCat: CatRef?            // closet sheet (which slot's decision)
+    @Published var showYou = false               // the You settings sheet
+    @Published var tourDocketLook: Look?         // screenshot tour only
     @Published var lastSynced: Date?
     @Published var syncStatus: String?
 

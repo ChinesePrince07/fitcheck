@@ -173,17 +173,20 @@ struct ClosetView: View {
 
     private var addTile: some View {
         Button { showAddDialog = true } label: {
-            VStack(spacing: 6) {
-                Text("＋").font(.system(size: 30)).foregroundStyle(T.tint)
-                Text("Snap it, or paste\na shop link")
-                    .font(.system(size: 14))
-                    .foregroundStyle(T.label3)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .aspectRatio(3.0 / 4.0, contentMode: .fit)
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(T.sep2, style: StrokeStyle(lineWidth: 1.5, dash: [6])))
-            .contentShape(Rectangle())
+            // Color.clear takes the full 3:4 cell; content-sized VStacks collapse the aspect ratio
+            Color.clear
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                .overlay(
+                    VStack(spacing: 6) {
+                        Text("＋").font(.system(size: 30)).foregroundStyle(T.tint)
+                        Text("Snap it, or paste\na shop link")
+                            .font(.system(size: 14))
+                            .foregroundStyle(T.label3)
+                            .multilineTextAlignment(.center)
+                    }
+                )
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(T.sep2, style: StrokeStyle(lineWidth: 1.5, dash: [6])))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -233,7 +236,7 @@ struct ImportSheet: View {
                             Text(meta.name ?? "Imported item")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(T.label)
-                            Text([meta.host, moneyString(price: meta.price, currency: meta.currency)].compactMap { $0 }.joined(separator: "  ·  "))
+                            Text([prettyHost(meta.host), moneyString(price: meta.price, currency: meta.currency)].compactMap { $0 }.joined(separator: "  ·  "))
                                 .font(.system(size: 14))
                                 .foregroundStyle(T.label2)
                         }

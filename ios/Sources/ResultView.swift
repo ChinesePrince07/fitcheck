@@ -13,13 +13,17 @@ struct GeneratingView: View {
         ZStack(alignment: .bottom) {
             Color(light: 0x141210, dark: 0x141210).ignoresSafeArea()
             if let p = store.activePhoto, let ui = ImageStore.load(p.id) {
-                Image(uiImage: ui)
-                    .resizable().scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .blur(radius: 6)
-                    .overlay(Color.black.opacity(0.45))
-                    .ignoresSafeArea()
+                // GeometryReader pins the fill to screen bounds — a bare scaledToFill
+                // blows the ZStack out past the screen edges
+                GeometryReader { geo in
+                    Image(uiImage: ui)
+                        .resizable().scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .blur(radius: 6)
+                        .overlay(Color.black.opacity(0.45))
+                }
+                .ignoresSafeArea()
             }
 
             VStack(alignment: .leading, spacing: 14) {
@@ -98,26 +102,29 @@ struct ReelView: View {
         ZStack {
             Color(light: 0x0e0d0c, dark: 0x0e0d0c).ignoresSafeArea()
 
-            TabView(selection: $currentId) {
-                // paged TabView is eager — decode full renders only within one page of the
-                // current look, cheap thumbs elsewhere, or a long reel jetsams the app
+            // paged TabView is eager — decode full renders only within one page of the
+            // current look, cheap thumbs elsewhere, or a long reel jetsams the app
+            GeometryReader { geo in
                 let idxById = Dictionary(uniqueKeysWithValues: reelLooks.enumerated().map { ($1.id, $0) })
                 let curIdx = idxById[currentId] ?? 0
-                ForEach(reelLooks) { look in
-                    Group {
-                        if abs((idxById[look.id] ?? 0) - curIdx) <= 1, let ui = ImageStore.load(look.id) {
-                            Image(uiImage: ui).resizable().scaledToFit()
-                        } else if let ui = ImageStore.thumb(look.id, maxDim: 520) {
-                            Image(uiImage: ui).resizable().scaledToFit()
-                        } else {
-                            T.card2
+                TabView(selection: $currentId) {
+                    ForEach(reelLooks) { look in
+                        Group {
+                            if abs((idxById[look.id] ?? 0) - curIdx) <= 1, let ui = ImageStore.load(look.id) {
+                                Image(uiImage: ui).resizable().scaledToFill()
+                            } else if let ui = ImageStore.thumb(look.id, maxDim: 520) {
+                                Image(uiImage: ui).resizable().scaledToFill()
+                            } else {
+                                T.card2
+                            }
                         }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .tag(look.id)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .tag(look.id)
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
 
             VStack {
@@ -157,21 +164,22 @@ struct ReelView: View {
     private var bottomBar: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let look = currentLook {
+                Text(titleLine(look))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 4)
                 HStack(alignment: .firstTextBaseline) {
-                    Text(titleLine(look))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Spacer()
+                    Text(madeLine(look))
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.65))
+                    Spacer(minLength: 12)
                     Text(priceLine(look))
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Color(light: 0xff6b45, dark: 0xff6b45))
                 }
-                .padding(.bottom, 4)
-                Text(madeLine(look))
-                    .font(.system(size: 14))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .padding(.bottom, 14)
+                .padding(.bottom, 14)
             }
 
             if fresh == nil {
@@ -389,7 +397,7 @@ struct DocketView: View {
     private func subtitle(_ row: (ref: LookItemRef, item: Item?)) -> String {
         guard let item = row.item else { return "No longer in your wardrobe" }
         if item.source?.price != nil {
-            return [item.source?.host, catByKey(item.cat).label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            return [prettyHost(item.source?.host), catByKey(item.cat).label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
         return "Already in your wardrobe"
     }

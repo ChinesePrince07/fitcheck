@@ -10,9 +10,7 @@ struct CatRef: Identifiable {
 
 struct MirrorView: View {
     @EnvironmentObject var store: Store
-    @State private var closetCat: CatRef?
     @State private var showBackdrops = false
-    @State private var showYou = false
     @State private var showAnything = false
 
     /// Slots always on the tray, in wear order.
@@ -48,9 +46,9 @@ struct MirrorView: View {
                 tray
             }
         }
-        .sheet(item: $closetCat) { ref in ClosetView(catKey: ref.key) }
+        .sheet(item: $store.closetCat) { ref in ClosetView(catKey: ref.key) }
         .sheet(isPresented: $showBackdrops) { BackdropSheet() }
-        .sheet(isPresented: $showYou) { YouView() }
+        .sheet(isPresented: $store.showYou) { YouView() }
         .alert("Couldn't make the look", isPresented: Binding(
             get: { store.lastGenError != nil },
             set: { if !$0 { store.lastGenError = nil } }
@@ -61,9 +59,9 @@ struct MirrorView: View {
         }
         .confirmationDialog("Anything else on the fit", isPresented: $showAnything, titleVisibility: .visible) {
             ForEach(anythingCats) { cat in
-                Button("\(cat.icon)  \(cat.label)") { closetCat = CatRef(key: cat.key) }
+                Button("\(cat.icon)  \(cat.label)") { store.closetCat = CatRef(key: cat.key) }
             }
-            Button("💇  A new cut") { closetCat = CatRef(key: "hair") }
+            Button("💇  A new cut") { store.closetCat = CatRef(key: "hair") }
             Button("🖼  Standing in…") { showBackdrops = true }
         }
     }
@@ -100,7 +98,7 @@ struct MirrorView: View {
                 .disabled(store.looks.isEmpty)
                 .opacity(store.looks.isEmpty ? 0.5 : 1)
 
-                Button { showYou = true } label: {
+                Button { store.showYou = true } label: {
                     Group {
                         if let p = store.activePhoto {
                             ItemThumb(id: p.id, maxDim: 220)
@@ -208,14 +206,16 @@ struct MirrorView: View {
                 .foregroundStyle(Color(light: 0xf2f0ea, dark: 0xf2f0ea))
                 .lineLimit(1)
                 .padding(.top, 7)
+                .frame(width: 96, alignment: .leading)   // labels may run into the 10pt gap
             Text(chosen.first.map { $0.swingTag } ?? "Tap to pick")
                 .font(.system(size: 12))
                 .foregroundStyle(.white.opacity(0.62))
                 .lineLimit(1)
+                .frame(width: 96, alignment: .leading)
         }
-        .frame(width: 86)
+        .frame(width: 86, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { closetCat = CatRef(key: cat.key) }
+        .onTapGesture { store.closetCat = CatRef(key: cat.key) }
     }
 
     private var hairSlot: some View {
@@ -249,7 +249,7 @@ struct MirrorView: View {
         }
         .frame(width: 86)
         .contentShape(Rectangle())
-        .onTapGesture { closetCat = CatRef(key: "hair") }
+        .onTapGesture { store.closetCat = CatRef(key: "hair") }
     }
 
     private var anythingSlot: some View {

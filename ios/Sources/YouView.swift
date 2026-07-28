@@ -211,14 +211,16 @@ struct PersonPhotosGrid: View {
                 }
             }
             Button { showAddDialog = true } label: {
-                VStack(spacing: 4) {
-                    Text("＋").font(.system(size: 26)).foregroundStyle(T.tint)
-                    Text("Add").font(.system(size: 12)).foregroundStyle(T.label3)
-                }
-                .frame(maxWidth: .infinity)
-                .aspectRatio(3.0 / 4.0, contentMode: .fit)
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(T.sep2, style: StrokeStyle(lineWidth: 1.5, dash: [5])))
-                .contentShape(Rectangle())
+                Color.clear
+                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                    .overlay(
+                        VStack(spacing: 4) {
+                            Text("＋").font(.system(size: 26)).foregroundStyle(T.tint)
+                            Text("Add").font(.system(size: 12)).foregroundStyle(T.label3)
+                        }
+                    )
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(T.sep2, style: StrokeStyle(lineWidth: 1.5, dash: [5])))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
