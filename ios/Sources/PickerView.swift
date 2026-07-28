@@ -1,65 +1,86 @@
-/* The picker — "All 41 ›". Full grid for one category: search, select,
-   add from photos or a pasted shop link (the webapp's /api/import flow). */
+/* The closet — a sheet pulled up over the mirror for one slot's decision.
+   Grid with swing tags; add by camera snap, photo, or a pasted shop link. */
 
 import SwiftUI
 import PhotosUI
 
-struct PickerView: View {
+private let CLOSET_TITLES: [String: String] = [
+    "top": "On top", "bottom": "On the bottom", "shoes": "On your feet", "hair": "A new cut",
+]
+
+struct ClosetView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     let catKey: String
 
-    @State private var search = ""
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showImport = false
     @State private var showAddDialog = false
     @State private var showPhotosPicker = false
+    @State private var showCamera = false
 
     private var cat: Category { catByKey(catKey) }
-    private var filtered: [Item] {
-        let all = store.itemsIn(catKey)
-        let f = search.trimmingCharacters(in: .whitespaces).lowercased()
-        return f.isEmpty ? all : all.filter { $0.displayName.lowercased().contains(f) }
+    private var title: String { CLOSET_TITLES[catKey] ?? cat.label }
+    private var pickedCount: Int {
+        (store.sel[catKey]?.count ?? 0) + (catKey == "hair" ? store.hairPresets.count : 0)
     }
-    private var pickedCount: Int { store.sel[catKey]?.count ?? 0 }
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 16) {
-                ForEach(filtered) { item in
-                    gridCard(item)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Pick one — or two, and we'll make a look for each.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(T.label2)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 12)
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 16) {
+                        ForEach(store.itemsIn(catKey)) { item in
+                            gridCard(item)
+                        }
+                        if catKey == "hair" {
+                            hairPresetTiles
+                        }
+                        addTile
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 120)
                 }
-                if catKey == "hair" {
-                    hairPresetTiles
+                .padding(.top, 4)
+            }
+            .background(T.paper)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button { dismiss() } label: {
+                    Text(ctaLabel)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(T.tint, in: RoundedRectangle(cornerRadius: 14))
                 }
-                addTile
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(.thinMaterial)
             }
-            .padding(20)
-        }
-        .background(T.paper)
-        .navigationTitle(cat.label)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-        }
-        .searchable(text: $search, prompt: "Search \(store.itemsIn(catKey).count) item\(store.itemsIn(catKey).count == 1 ? "" : "s")")
-        .safeAreaInset(edge: .bottom) {
-            Button { dismiss() } label: {
-                Text(pickedCount > 0 ? "Pull \(pickedCount) onto the rail" : "Back to the rail")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(T.tint, in: RoundedRectangle(cornerRadius: 14))
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .background(.thinMaterial)
         }
         .sheet(isPresented: $showImport) { ImportSheet(defaultCat: catKey) }
-        .confirmationDialog("Add \(cat.label.lowercased())", isPresented: $showAddDialog) {
+        .confirmationDialog("Add to \(title.lowercased())", isPresented: $showAddDialog) {
+            Button("Snap it with the camera") { showCamera = true }
             Button("From your photos") { showPhotosPicker = true }
             Button("Paste a shop link") { showImport = true }
         }
         .photosPicker(isPresented: $showPhotosPicker, selection: $pickerItems, maxSelectionCount: 10, matching: .images)
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in
+                if let image { store.addItem(image, cat: catKey) }
+            }
+            .ignoresSafeArea()
+        }
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             Task {
@@ -70,6 +91,15 @@ struct PickerView: View {
                 }
                 pickerItems = []
             }
+        }
+    }
+
+    private var ctaLabel: String {
+        switch pickedCount {
+        case 0: return "Back to the mirror"
+        case 1: return "Wear it in the mirror"
+        case 2: return "Wear both in the mirror"
+        default: return "Wear all \(pickedCount) in the mirror"
         }
     }
 
@@ -118,7 +148,7 @@ struct PickerView: View {
         }
     }
 
-    /// In the hair picker, the preset cuts show alongside uploaded references.
+    /// In the hair closet, the preset cuts show alongside uploaded references.
     private var hairPresetTiles: some View {
         ForEach(HAIR_PRESETS) { p in
             let selected = store.hairPresets.contains(p.id)
@@ -145,7 +175,7 @@ struct PickerView: View {
         Button { showAddDialog = true } label: {
             VStack(spacing: 6) {
                 Text("＋").font(.system(size: 30)).foregroundStyle(T.tint)
-                Text("Photo, or paste\na shop link")
+                Text("Snap it, or paste\na shop link")
                     .font(.system(size: 14))
                     .foregroundStyle(T.label3)
                     .multilineTextAlignment(.center)
@@ -218,11 +248,11 @@ struct ImportSheet: View {
                                         }
                                     )
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(chosen.contains(i) ? T.tint : T.sep, lineWidth: chosen.contains(i) ? 3 : 1))
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if chosen.contains(i) { chosen.remove(i) } else { chosen.insert(i) }
-                                }
+                                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(chosen.contains(i) ? T.tint : T.sep, lineWidth: chosen.contains(i) ? 3 : 1))
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        if chosen.contains(i) { chosen.remove(i) } else { chosen.insert(i) }
+                                    }
                             }
                         }
 

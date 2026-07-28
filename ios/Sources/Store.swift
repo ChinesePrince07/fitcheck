@@ -14,20 +14,51 @@ enum ImageStore {
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 192 * 1024 * 1024   // decoded-pixel bytes
+        return c
+    }()
 
     static func url(_ id: String) -> URL { dir.appendingPathComponent(id + ".jpg") }
 
-    static func save(_ data: Data, id: String) { try? data.write(to: url(id)); cache.removeObject(forKey: id as NSString) }
+    static func save(_ data: Data, id: String) { try? data.write(to: url(id)); removeCached(id) }
+
+    private static func cost(_ img: UIImage) -> Int {
+        Int(img.size.width * img.scale * img.size.height * img.scale * 4)
+    }
 
     static func load(_ id: String) -> UIImage? {
         if let c = cache.object(forKey: id as NSString) { return c }
         guard let img = UIImage(contentsOfFile: url(id).path) else { return nil }
-        cache.setObject(img, forKey: id as NSString)
+        cache.setObject(img, forKey: id as NSString, cost: cost(img))
         return img
     }
 
-    static func delete(_ id: String) { try? FileManager.default.removeItem(at: url(id)); cache.removeObject(forKey: id as NSString) }
+    /// Downsampled copy for grids, slots and filmstrips — never hold full renders for 58pt tiles.
+    static func thumb(_ id: String, maxDim: CGFloat) -> UIImage? {
+        let key = "\(id)#\(Int(maxDim))" as NSString
+        if let c = cache.object(forKey: key) { return c }
+        guard let full = load(id) else { return nil }
+        let w = full.size.width, h = full.size.height
+        let scale = min(1, maxDim / max(w, h))
+        guard scale < 1 else { return full }
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        let size = CGSize(width: max(1, (w * scale).rounded()), height: max(1, (h * scale).rounded()))
+        let out = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+            full.draw(in: CGRect(origin: .zero, size: size))
+        }
+        cache.setObject(out, forKey: key, cost: cost(out))
+        return out
+    }
+
+    private static func removeCached(_ id: String) {
+        cache.removeObject(forKey: id as NSString)
+        for dim in [220, 520] { cache.removeObject(forKey: "\(id)#\(dim)" as NSString) }
+    }
+
+    static func delete(_ id: String) { try? FileManager.default.removeItem(at: url(id)); removeCached(id) }
 
     static func dataURL(_ id: String) -> String? {
         guard let d = try? Data(contentsOf: url(id)) else { return nil }
@@ -79,7 +110,10 @@ final class Store: ObservableObject {
     @Published var backdrop: String?
     @Published var genProgress: GenProgress?
     @Published var showGenerating = false        // full-screen "making look" cover
-    @Published var viewingLookId: String?        // full-screen result viewer
+    @Published var showReel = false              // full-screen reel (look viewer)
+    @Published var reelFresh: [String]?          // just-generated batch ids → "Fresh · 1 of 2" mode
+    @Published var reelStartId: String?          // look to open the reel on
+    @Published var lastGenError: String?         // surfaced as an alert on the mirror
     @Published var lastSynced: Date?
     @Published var syncStatus: String?
 
@@ -87,7 +121,7 @@ final class Store: ObservableObject {
     private var genTask: Task<Void, Never>?
     private var syncDebounce: Task<Void, Never>?
     private var genNext = 0
-    private var genFirstId: String?
+    private var genBatchIds: [String] = []
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
     // settings (UserDefaults)
@@ -99,9 +133,10 @@ final class Store: ObservableObject {
         get { UserDefaults.standard.string(forKey: "fitcheck.appearance") ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: "fitcheck.appearance"); objectWillChange.send() }
     }
+    // default ON — the mirror promises "we'll nudge you", so opt-out rather than opt-in
     var notifyEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: "fitcheck.notify") }
-        set { UserDefaults.standard.set(newValue, forKey: "fitcheck.notify"); objectWillChange.send() }
+        get { !UserDefaults.standard.bool(forKey: "fitcheck.notifyOff") }
+        set { UserDefaults.standard.set(!newValue, forKey: "fitcheck.notifyOff"); objectWillChange.send() }
     }
 
     var colorScheme: ColorScheme? {
@@ -232,27 +267,18 @@ final class Store: ObservableObject {
 
     var comboCount: Int { anySelection ? buildCombos().count : 0 }
 
-    /// "The grey crew and slim chinos — on you, with a textured crop, in a studio."
-    var summaryLine: String {
-        let garments = selectedItems.filter { $0.cat != "hair" }
-        let hairNames = HAIR_PRESETS.filter { hairPresets.contains($0.id) }.map { $0.label.lowercased() }
-            + (itemsIn("hair").filter { isSelected($0) }.isEmpty ? [] : ["a new cut"])
-        guard !garments.isEmpty || !hairNames.isEmpty else {
-            return "Pull something off a rail and we'll show you it on you."
-        }
-        var line = garments.isEmpty ? "You" : listPhrase(garments.map { $0.displayName })
-        line += " — on you"
-        if !hairNames.isEmpty { line += ", with \(listPhrase(hairNames))" }
-        if let b = backdrop, let bd = backdropById(b) { line += ", in a \(bd.label.lowercased())" }
-        return line + "."
+    var ctaLabel: String {
+        let n = min(comboCount, MAX_LOOKS_PER_RUN)
+        return n > 1 ? "Put it on me · \(n) looks" : "Put it on me"
     }
 
-    var costLine: String {
+    /// The wait and the cost printed in plain sight under the button.
+    var ctaSub: String {
         let raw = comboCount
-        if raw == 0 { return "Nothing pulled yet." }
+        if raw == 0 { return "Pick something for the top first — tap a slot." }
         let n = min(raw, MAX_LOOKS_PER_RUN)
-        var s = "\(n) look\(n > 1 ? "s" : "") · about \(n * 40) seconds · about $\(String(format: "%.2f", Double(n) * COST_PER_LOOK))"
-        if raw > MAX_LOOKS_PER_RUN { s += " · capped at \(MAX_LOOKS_PER_RUN) of \(raw)" }
+        var s = "About \(n * 40) seconds · about $\(String(format: "%.2f", Double(n) * COST_PER_LOOK)) · lands in your reel"
+        if raw > MAX_LOOKS_PER_RUN { s += " · first \(MAX_LOOKS_PER_RUN) of \(raw)" }
         return s
     }
 
@@ -280,7 +306,10 @@ final class Store: ObservableObject {
                                   currentLine: firstName.map { "Getting the \($0) onto you." } ?? "Making your look.")
         showGenerating = true
         genNext = 0
-        genFirstId = nil
+        genBatchIds = []
+        if notifyEnabled {   // the mirror promises a nudge — ask the first time we could deliver one
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
 
         // expiration handler ends the task before the watchdog kills the app (0x8badf00d)
         bgTask = UIApplication.shared.beginBackgroundTask { [weak self] in
@@ -338,7 +367,7 @@ final class Store: ObservableObject {
                                             ms: Date().timeIntervalSince(t0) * 1000, createdAt: nowMs())
                             ImageStore.save(jpeg, id: look.id)
                             self.looks.insert(look, at: 0)
-                            if self.genFirstId == nil { self.genFirstId = look.id }
+                            self.genBatchIds.append(look.id)
                             self.persist()
                             self.genProgress?.done += 1
                             if let nxt = combos[safe: self.genNext]?.items.first?.displayName.lowercased() {
@@ -356,22 +385,27 @@ final class Store: ObservableObject {
             await group.waitForAll()
         }
 
-        let made = genProgress.map { $0.done - $0.errors.count } ?? 0
-        let firstId = genFirstId
+        let batch = genBatchIds
+        let errors = genProgress?.errors ?? []
         genTask = nil
         genProgress = nil
-        if showGenerating {
-            showGenerating = false
-            if let firstId, made > 0 { viewingLookId = firstId }
+        showGenerating = false
+        if !batch.isEmpty {
+            // open the fresh reel even if the user backed out to the mirror mid-run
+            reelFresh = batch
+            reelStartId = nil        // nil → the reel opens on page 1 (newest first)
+            showReel = true
+        } else if let err = errors.last {
+            lastGenError = err       // an all-failure run must not end silently
         }
-        notifyLooksReady(made)
+        notifyLooksReady(batch.count)
     }
 
     private func notifyLooksReady(_ n: Int) {
         guard n > 0, notifyEnabled, UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = n == 1 ? "Your look is ready" : "Your looks are ready"
-        content.body = n == 1 ? "It's waiting in your sheet." : "\(n) looks are waiting in your sheet."
+        content.body = n == 1 ? "It's waiting in your reel." : "\(n) looks are waiting in your reel."
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
@@ -413,8 +447,12 @@ final class Store: ObservableObject {
         return ["v": 1, "catalog": [] as [Any], "items": itemDicts, "deleted": Array(pendingDeleted)]
     }
 
+    private var syncing = false
+
     func syncNow(silent: Bool) async {
-        guard syncEnabled else { return }
+        guard syncEnabled, !syncing else { return }   // reentrancy guard — overlapping syncs duplicate items
+        syncing = true
+        defer { syncing = false }
         syncStatus = "Syncing…"
         do {
             let merged = try await API.sync(library: buildLocalLibrary(), secret: syncSecret)
@@ -441,6 +479,7 @@ final class Store: ObservableObject {
         let localIds = Set(items.map { $0.id })
         for meta in mergedItems {
             guard let id = meta["id"] as? String, !localIds.contains(id),
+                  !items.contains(where: { $0.id == id }),   // re-check after each await — no duplicate ids
                   let imageUrl = meta["imageUrl"] as? String, !imageUrl.isEmpty else { continue }
             do {
                 let raw = try await API.fetchImportImage(imageUrl)

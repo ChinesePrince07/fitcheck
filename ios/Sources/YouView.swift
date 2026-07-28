@@ -1,10 +1,26 @@
-/* Tab 3 — you. Photos, sync, and the limits stated plainly. */
+/* You — a sheet over the mirror. Photos, sync, and the limits stated plainly. */
 
 import SwiftUI
+import PhotosUI
 import UserNotifications
+
+/// Downsampled image-file thumbnail used everywhere (slots, closet, reel, docket).
+struct ItemThumb: View {
+    let id: String
+    var maxDim: CGFloat = 520   // 220 for small tiles (slots, filmstrip, docket rows)
+
+    var body: some View {
+        if let ui = ImageStore.thumb(id, maxDim: maxDim) {
+            Image(uiImage: ui).resizable().scaledToFill()
+        } else {
+            T.card2
+        }
+    }
+}
 
 struct YouView: View {
     @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
     @State private var secretDraft = ""
 
     var body: some View {
@@ -109,6 +125,10 @@ struct YouView: View {
             }
             .background(T.paper)
             .navigationTitle("You")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
             .onAppear { secretDraft = store.syncSecret }
         }
     }
@@ -160,5 +180,71 @@ struct YouView: View {
 
     private var divider: some View {
         T.sep.frame(height: 0.5).padding(.leading, 16)
+    }
+}
+
+/// Photos-of-you grid: pick the in-use photo, add by camera or library, delete via long press.
+struct PersonPhotosGrid: View {
+    @EnvironmentObject var store: Store
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var showAddDialog = false
+    @State private var showPhotosPicker = false
+    @State private var showCamera = false
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 14) {
+            ForEach(store.photos) { p in
+                VStack(alignment: .leading, spacing: 6) {
+                    Color.clear
+                        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                        .overlay(ItemThumb(id: p.id))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(p.id == store.activePhotoId ? T.tint : T.sep, lineWidth: p.id == store.activePhotoId ? 3 : 1))
+                    Text(p.id == store.activePhotoId ? "In use" : monthLabel(p))
+                        .font(.system(size: 13, weight: p.id == store.activePhotoId ? .semibold : .regular))
+                        .foregroundStyle(p.id == store.activePhotoId ? T.tint : T.label3)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { store.setActivePhoto(p.id) }
+                .contextMenu {
+                    Button(role: .destructive) { store.deletePhoto(p.id) } label: { Label("Delete", systemImage: "trash") }
+                }
+            }
+            Button { showAddDialog = true } label: {
+                VStack(spacing: 4) {
+                    Text("＋").font(.system(size: 26)).foregroundStyle(T.tint)
+                    Text("Add").font(.system(size: 12)).foregroundStyle(T.label3)
+                }
+                .frame(maxWidth: .infinity)
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(T.sep2, style: StrokeStyle(lineWidth: 1.5, dash: [5])))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .confirmationDialog("Add a photo of you", isPresented: $showAddDialog) {
+            Button("Take one now") { showCamera = true }
+            Button("From your photos") { showPhotosPicker = true }
+        }
+        .photosPicker(isPresented: $showPhotosPicker, selection: $pickerItem, matching: .images)
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in
+                if let image { store.addPersonPhoto(image) }
+            }
+            .ignoresSafeArea()
+        }
+        .onChange(of: pickerItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let ui = UIImage(data: data) {
+                    store.addPersonPhoto(ui)
+                }
+                pickerItem = nil
+            }
+        }
+    }
+
+    private func monthLabel(_ p: PersonPhoto) -> String {
+        Date(timeIntervalSince1970: p.createdAt / 1000).formatted(.dateTime.month(.wide))
     }
 }

@@ -1,5 +1,6 @@
-/* Full-screen look viewer ("14 of 24"), the docket sheet ("What's in it"),
-   and the making-look progress screen. */
+/* Surface 2 — the reel. Every look full-bleed, swiped like photos; the
+   filmstrip is the contact sheet; the money stays visible. Plus the
+   making-look progress screen and the docket ("What's in it"). */
 
 import SwiftUI
 
@@ -10,7 +11,7 @@ struct GeneratingView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color(light: 0x0e0d0c, dark: 0x0e0d0c).ignoresSafeArea()
+            Color(light: 0x141210, dark: 0x141210).ignoresSafeArea()
             if let p = store.activePhoto, let ui = ImageStore.load(p.id) {
                 Image(uiImage: ui)
                     .resizable().scaledToFill()
@@ -23,7 +24,7 @@ struct GeneratingView: View {
 
             VStack(alignment: .leading, spacing: 14) {
                 let prog = store.genProgress
-                Text("MAKING LOOK \(min((prog?.done ?? 0) + 1, prog?.total ?? 1)) OF \(prog?.total ?? 1)")
+                Text((prog?.total ?? 1) > 1 ? "MAKING LOOK \(min((prog?.done ?? 0) + 1, prog?.total ?? 1)) OF \(prog?.total ?? 1)" : "MAKING YOUR LOOK")
                     .font(.system(size: 13, weight: .semibold))
                     .tracking(1.4)
                     .foregroundStyle(.white.opacity(0.72))
@@ -33,7 +34,7 @@ struct GeneratingView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 ProgressView(value: Double(prog?.done ?? 0), total: Double(max(prog?.total ?? 1, 1)))
                     .tint(T.tint)
-                Text("About forty seconds each. Keep FitCheck open — every look lands in your sheet as it finishes.")
+                Text("About forty seconds each. Every look lands in your reel as it finishes — we'll nudge you when they're done.")
                     .font(.system(size: 16))
                     .foregroundStyle(.white.opacity(0.86))
                     .fixedSize(horizontal: false, vertical: true)
@@ -47,7 +48,7 @@ struct GeneratingView: View {
                     Button {
                         store.showGenerating = false   // generation keeps running
                     } label: {
-                        Text("Put it away")
+                        Text("Back to the mirror")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Color(light: 0x17150f, dark: 0x17150f))
                             .frame(maxWidth: .infinity, minHeight: 50)
@@ -73,20 +74,24 @@ struct GeneratingView: View {
     }
 }
 
-// MARK: - Result viewer
+// MARK: - The reel
 
-struct ResultView: View {
+struct ReelView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    let startId: String
+    let fresh: [String]?           // just-generated batch → "Fresh · 1 of 2" mode
+    let startId: String?
 
     @State private var currentId: String = ""
     @State private var showDocket = false
 
-    private var currentLook: Look? { store.looks.first { $0.id == currentId } }
+    private var reelLooks: [Look] {
+        if let fresh { return store.looks.filter { fresh.contains($0.id) } }
+        return store.looks
+    }
+    private var currentLook: Look? { reelLooks.first { $0.id == currentId } }
     private var position: Int {
-        guard let i = store.looks.firstIndex(where: { $0.id == currentId }) else { return 1 }
-        return store.looks.count - i   // oldest = 1, matches the sheet numbering
+        (reelLooks.firstIndex { $0.id == currentId } ?? 0) + 1
     }
 
     var body: some View {
@@ -94,9 +99,15 @@ struct ResultView: View {
             Color(light: 0x0e0d0c, dark: 0x0e0d0c).ignoresSafeArea()
 
             TabView(selection: $currentId) {
-                ForEach(store.looks) { look in
+                // paged TabView is eager — decode full renders only within one page of the
+                // current look, cheap thumbs elsewhere, or a long reel jetsams the app
+                let idxById = Dictionary(uniqueKeysWithValues: reelLooks.enumerated().map { ($1.id, $0) })
+                let curIdx = idxById[currentId] ?? 0
+                ForEach(reelLooks) { look in
                     Group {
-                        if let ui = ImageStore.load(look.id) {
+                        if abs((idxById[look.id] ?? 0) - curIdx) <= 1, let ui = ImageStore.load(look.id) {
+                            Image(uiImage: ui).resizable().scaledToFit()
+                        } else if let ui = ImageStore.thumb(look.id, maxDim: 520) {
                             Image(uiImage: ui).resizable().scaledToFit()
                         } else {
                             T.card2
@@ -115,7 +126,9 @@ struct ResultView: View {
                 bottomBar
             }
         }
-        .onAppear { currentId = startId }
+        .onAppear {
+            currentId = startId ?? reelLooks.first?.id ?? ""
+        }
         .sheet(isPresented: $showDocket) {
             if let look = currentLook { DocketView(look: look) }
         }
@@ -123,11 +136,11 @@ struct ResultView: View {
 
     private var topBar: some View {
         HStack {
-            Button("Done") { dismiss() }
+            Button("Mirror") { dismiss() }
                 .font(.system(size: 17))
                 .foregroundStyle(.white)
             Spacer()
-            Text("\(position) of \(store.looks.count)")
+            Text(fresh != nil ? "Fresh · \(position) of \(reelLooks.count)" : "All · \(reelLooks.count)")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.white.opacity(0.8))
             Spacer()
@@ -138,92 +151,124 @@ struct ResultView: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 12)
-        .background(LinearGradient(colors: [.black.opacity(0.62), .clear], startPoint: .top, endPoint: .bottom))
+        .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
     }
 
     private var bottomBar: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             if let look = currentLook {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(pieceChips(look), id: \.self) { label in
-                            Text(label)
-                                .font(.system(size: 14))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 7)
-                                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.42), lineWidth: 1))
-                        }
-                    }
+                HStack(alignment: .firstTextBaseline) {
+                    Text(titleLine(look))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(priceLine(look))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color(light: 0xff6b45, dark: 0xff6b45))
                 }
-                Text(verdictLine(look))
-                    .font(.system(size: 17))
-                    .foregroundStyle(.white)
+                .padding(.bottom, 4)
+                Text(madeLine(look))
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .padding(.bottom, 14)
             }
+
+            if fresh == nil {
+                filmstrip.padding(.bottom, 16)
+            }
+
             HStack(spacing: 10) {
-                Button {
-                    dismiss()
-                } label: {
-                    Text("Keep it")
+                Button { showDocket = true } label: {
+                    Text(fresh != nil ? "Keep it" : "Details")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(T.tint, in: RoundedRectangle(cornerRadius: 14))
                 }
-                Button {
-                    notThisOne()
-                } label: {
-                    Text("Not this one")
+                Button { toss() } label: {
+                    Text(fresh != nil ? "Toss it" : "Toss")
                         .font(.system(size: 17))
                         .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 50)
+                        .frame(maxWidth: fresh != nil ? .infinity : nil)
                         .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.42), lineWidth: 1))
                 }
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 26)
+        .padding(.top, 90)
         .padding(.bottom, 14)
-        .background(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.78), location: 0.42)], startPoint: .top, endPoint: .bottom))
+        .background(
+            LinearGradient(stops: [.init(color: .clear, location: 0),
+                                   .init(color: .black.opacity(0.62), location: 0.3),
+                                   .init(color: .black.opacity(0.85), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        )
+    }
+
+    /// The contact sheet — every look, current one ringed, tap to jump.
+    private var filmstrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(reelLooks) { look in
+                    ItemThumb(id: look.id, maxDim: 220)
+                        .frame(width: 58, height: 76)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(look.id == currentId ? T.tint : .clear, lineWidth: 2.5))
+                        .contentShape(Rectangle())
+                        .onTapGesture { currentId = look.id }
+                }
+                Button { dismiss() } label: {
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5]))
+                        .frame(width: 58, height: 76)
+                        .overlay(Text("＋").font(.system(size: 22, weight: .medium)).foregroundStyle(T.tint))
+                }
+            }
+        }
     }
 
     private func lookItems(_ look: Look) -> [Item] {
         look.items.compactMap { ref in store.items.first { $0.id == ref.id } }
     }
 
-    private func pieceChips(_ look: Look) -> [String] {
-        var chips: [String] = look.items.map { ref in
-            if let item = store.items.first(where: { $0.id == ref.id }) {
-                if let m = moneyString(price: item.source?.price, currency: item.source?.currency) {
-                    return "\(item.displayName) · \(m)"
-                }
-                return item.displayName
-            }
-            return catByKey(ref.cat).label
+    /// "The crew and the chinos"
+    private func titleLine(_ look: Look) -> String {
+        let names = look.items.map { ref in
+            store.items.first { $0.id == ref.id }?.displayName ?? catByKey(ref.cat).label
         }
-        if let hp = look.hairPreset, let p = hairPresetById(hp) { chips.append("💇 " + p.label) }
-        if let b = look.backdrop, let bd = backdropById(b) { chips.append("🖼 " + bd.label) }
-        return chips
+        if names.isEmpty, let hp = look.hairPreset, let p = hairPresetById(hp) { return p.label }
+        return listPhrase(names)
     }
 
-    private func verdictLine(_ look: Look) -> String {
-        let items = lookItems(look)
-        let priced = items.filter { $0.source?.price != nil }
-        if let total = totalString(items), !priced.isEmpty {
-            return "Looks right on you. \(total) if you buy the \(priced.count == 1 ? "one" : countWord(priced.count)) you don't own."
-        }
-        return "Looks right on you. Everything in it is yours already."
+    private func priceLine(_ look: Look) -> String {
+        if let total = totalString(lookItems(look)) { return "\(total) to buy" }
+        return "All yours"
     }
 
-    private func notThisOne() {
+    private func madeLine(_ look: Look) -> String {
+        let d = Date(timeIntervalSince1970: look.createdAt / 1000)
+        let cal = Calendar.current
+        let day: String
+        if cal.isDateInToday(d) { day = "today" }
+        else if cal.isDateInYesterday(d) { day = "yesterday" }
+        else { day = d.formatted(.dateTime.weekday(.wide).day().month()) }
+        return "Made \(day)" + (look.hairPreset != nil || look.backdrop != nil ? " · restyled" : "")
+    }
+
+    private func toss() {
         guard let look = currentLook else { dismiss(); return }
-        let idx = store.looks.firstIndex(where: { $0.id == look.id }) ?? 0
+        let idx = reelLooks.firstIndex { $0.id == look.id } ?? 0
         store.deleteLook(look.id)
-        if store.looks.isEmpty {
+        let remaining = reelLooks
+        if remaining.isEmpty {
             dismiss()
         } else {
-            currentId = store.looks[min(idx, store.looks.count - 1)].id
+            currentId = remaining[min(idx, remaining.count - 1)].id
         }
     }
 }
@@ -263,7 +308,7 @@ struct DocketView: View {
 
                     settingsCard
 
-                    Text(metaLine)
+                    Text("It shows the overall effect, not the fit — small details are invented. Sizes are still your call.")
                         .font(.system(size: 13))
                         .foregroundStyle(T.label3)
                         .fixedSize(horizontal: false, vertical: true)
@@ -296,7 +341,7 @@ struct DocketView: View {
                 HStack(spacing: 14) {
                     Group {
                         if let item = row.item {
-                            ItemThumb(id: item.id)
+                            ItemThumb(id: item.id, maxDim: 220)
                         } else {
                             T.card2
                         }
@@ -350,12 +395,16 @@ struct DocketView: View {
     }
 
     private var settingsCard: some View {
-        VStack(spacing: 0) {
-            infoRow("Standing in", look.backdrop.flatMap { backdropById($0)?.label } ?? "Your own background")
+        let scene = look.backdrop.flatMap { backdropById($0)?.label } ?? "Your background"
+        let hair = look.hairPreset.flatMap { hairPresetById($0)?.label.lowercased() } ?? "your hair"
+        let made = Date(timeIntervalSince1970: look.createdAt / 1000).formatted(date: .abbreviated, time: .shortened)
+        let model = look.model.flatMap { MODEL_NAMES[$0] } ?? "the model"
+        return VStack(spacing: 0) {
+            infoRow("The picture", "\(scene) · \(hair)")
             T.sep.frame(height: 0.5).padding(.leading, 16)
-            infoRow("Hair", look.hairPreset.flatMap { hairPresetById($0)?.label } ?? "Your own")
+            infoRow("Made", "\(made) · ~$\(String(format: "%.2f", COST_PER_LOOK))")
             T.sep.frame(height: 0.5).padding(.leading, 16)
-            infoRow("Made", Date(timeIntervalSince1970: look.createdAt / 1000).formatted(date: .abbreviated, time: .shortened))
+            infoRow("By", model + (look.ms.map { " · \(Int(($0 / 1000).rounded()))s" } ?? ""))
         }
         .background(T.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(T.sep, lineWidth: 1))
@@ -365,15 +414,9 @@ struct DocketView: View {
         HStack {
             Text(label).font(.system(size: 17)).foregroundStyle(T.label)
             Spacer()
-            Text(value).font(.system(size: 17)).foregroundStyle(T.label2)
+            Text(value).font(.system(size: 17)).foregroundStyle(T.label2).lineLimit(1)
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 44)
-    }
-
-    private var metaLine: String {
-        let name = look.model.flatMap { MODEL_NAMES[$0] } ?? "the model"
-        let secs = look.ms.map { " in \(Int(($0 / 1000).rounded()))s" } ?? ""
-        return "Made by \(name)\(look.size.map { " at \($0)" } ?? "")\(secs) for about $\(String(format: "%.2f", COST_PER_LOOK)). It changes small details, so read it as the overall effect rather than a promise about the garment."
     }
 }

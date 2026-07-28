@@ -1,5 +1,6 @@
-/* FitCheck for iPhone — rails to choose from, a sheet to decide on,
-   a swing tag carrying name and price through both. */
+/* FitCheck for iPhone — the mirror. You fill the screen; the outfit sits in a
+   tray at your thumb; the closet, the docket and the settings are sheets.
+   Two surfaces total: the mirror and the reel. */
 
 import SwiftUI
 
@@ -22,20 +23,17 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TabView {
-            RailsView()
-                .tabItem { Label("Rails", systemImage: "tshirt") }
-            SheetView()
-                .tabItem { Label("Sheet", systemImage: "square.grid.3x2") }
-            YouView()
-                .tabItem { Label("You", systemImage: "person.crop.circle") }
+        Group {
+            if store.photos.isEmpty {
+                FirstRunView()
+            } else {
+                MirrorView()
+            }
         }
         .fullScreenCover(isPresented: $store.showGenerating) { GeneratingView() }
-        .fullScreenCover(isPresented: Binding(
-            get: { store.viewingLookId != nil },
-            set: { if !$0 { store.viewingLookId = nil } }
-        )) {
-            ResultView(startId: store.viewingLookId ?? "")
+        .fullScreenCover(isPresented: $store.showReel) {
+            ReelView(fresh: store.reelFresh, startId: store.reelStartId)
+                .onDisappear { store.reelFresh = nil; store.reelStartId = nil }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, store.syncEnabled { Task { await store.syncNow(silent: true) } }

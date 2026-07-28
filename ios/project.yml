@@ -31,6 +31,7 @@ targets:
         CFBundleDisplayName: FitCheck
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: FitCheck photographs you full-length to dress you in the mirror, and snaps garments for your closet.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
     settings:
