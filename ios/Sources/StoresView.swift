@@ -208,8 +208,12 @@ struct StoresView: View {
             guard !owned, !isBusy else { return }
             busy.insert(entry.id)
             Task {
-                do { try await store.materialize(entry) }
-                catch { message = error.localizedDescription }
+                do {
+                    let label = try await store.materialize(entry)
+                    message = "Added “\(entry.name?.isEmpty == false ? entry.name! : "item")” to \(label)."
+                } catch {
+                    message = error.localizedDescription
+                }
                 busy.remove(entry.id)
             }
         }

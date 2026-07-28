@@ -110,8 +110,9 @@ final class Store: ObservableObject {
     @Published var backdrop: String?
     @Published var genProgress: GenProgress?
     @Published var showGenerating = false        // full-screen "making look" cover
-    @Published var showReel = false              // fresh-look viewer after a run
-    @Published var reelFresh: [String]?          // the just-generated batch ids
+    @Published var showReel = false              // full-screen look viewer
+    @Published var reelFresh: [String]?          // just-generated batch ids (fresh mode)
+    @Published var reelBrowseStart: String?      // lookbook tap → browse all looks from here
     @Published var lastGenError: String?         // surfaced as an alert on the mirror
     @Published var closetCat: CatRef?            // closet sheet (which slot's decision)
     @Published var showYou = false               // the You settings sheet
@@ -284,7 +285,7 @@ final class Store: ObservableObject {
         let raw = comboCount
         if raw == 0 { return "Pick something for the top first — tap a slot." }
         let n = min(raw, MAX_LOOKS_PER_RUN)
-        var s = "About \(n * 40) seconds · about $\(String(format: "%.2f", Double(n) * COST_PER_LOOK)) · lands in your reel"
+        var s = "About \(n * 40) seconds · about $\(String(format: "%.2f", Double(n) * COST_PER_LOOK)) · lands in your looks"
         if raw > MAX_LOOKS_PER_RUN { s += " · first \(MAX_LOOKS_PER_RUN) of \(raw)" }
         return s
     }
@@ -511,9 +512,13 @@ final class Store: ObservableObject {
     }
 
     /// Pull one catalogued item's cover, classify it by image, add it to the wardrobe.
-    func materialize(_ entry: CatalogEntry) async throws {
-        guard let albumUrl = entry.albumUrl,
-              !items.contains(where: { $0.source?.url == albumUrl }) else { return }
+    /// Returns the label of the closet it landed in ("Tops", …).
+    @discardableResult
+    func materialize(_ entry: CatalogEntry) async throws -> String {
+        guard let albumUrl = entry.albumUrl else { throw API.Failure(message: "That entry has no album link.") }
+        if let existing = items.first(where: { $0.source?.url == albumUrl }) {
+            return catByKey(existing.cat).label
+        }
         let raw = try await API.fetchImportImage(entry.image ?? "")
         guard let ui = UIImage(data: raw), let out = resizedJPEG(ui, maxDim: ITEM_MAX_DIM) else {
             throw API.Failure(message: "Couldn't read that image.")
@@ -522,6 +527,7 @@ final class Store: ObservableObject {
         let cat = await API.classifyGarment(dataURL: dataURL) ?? entry.category ?? "other"   // image beats the coded title
         addItem(ui, cat: cat, name: entry.name, imageUrl: entry.image,
                 source: SourceInfo(name: entry.name, price: nil, currency: nil, host: entry.host, url: albumUrl))
+        return catByKey(cat).label
     }
 
     func hasInWardrobe(_ entry: CatalogEntry) -> Bool {

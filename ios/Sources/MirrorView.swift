@@ -1,5 +1,6 @@
-/* The mirror — you fill the screen. The outfit sits in a tray of slots at your
-   thumb; tap a slot to pull the closet up over the mirror. */
+/* Home — selectors for everything you can put on the fit (webapp-style
+   categories), the CTA with the cost printed under it, and the lookbook:
+   a bottom strip of every generated look. */
 
 import SwiftUI
 
@@ -11,41 +12,39 @@ struct CatRef: Identifiable {
 struct MirrorView: View {
     @EnvironmentObject var store: Store
     @State private var showBackdrops = false
-    @State private var showAnything = false
 
-    /// Slots always on the tray, in wear order.
-    private let primary = ["top", "bottom", "shoes"]
+    private var cats: [Category] { CATS.filter { $0.key != "hair" } }
 
-    private var extraCats: [Category] {
-        CATS.filter { !primary.contains($0.key) && $0.key != "hair" && !(store.sel[$0.key]?.isEmpty ?? true) }
-    }
-    private var anythingCats: [Category] {
-        CATS.filter { !primary.contains($0.key) && $0.key != "hair" }
-    }
     private var makingLabel: String {
         guard let p = store.genProgress else { return "Making your look…" }
         return p.total > 1 ? "Making look \(min(p.done + 1, p.total)) of \(p.total)…" : "Making your look…"
     }
 
     var body: some View {
-        ZStack {
-            Color(light: 0x141210, dark: 0x141210).ignoresSafeArea()
-            if let p = store.activePhoto, let ui = ImageStore.load(p.id) {
-                GeometryReader { geo in
-                    Image(uiImage: ui)
-                        .resizable().scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                }
-                .ignoresSafeArea()
-            }
-
-            VStack(spacing: 0) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
                 topBar
-                Spacer()
-                tray
+
+                Text("PUT SOMETHING ON THE FIT")
+                    .font(.system(size: 12, weight: .semibold))
+                    .tracking(1.6)
+                    .foregroundStyle(T.label3)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                    ForEach(cats) { cat in
+                        categoryCard(cat)
+                    }
+                    hairCard
+                    backdropCard
+                }
+
+                Color.clear.frame(height: 8)
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
         }
+        .background(T.paper)
+        .safeAreaInset(edge: .bottom) { bottomTray }
         .sheet(item: $store.closetCat) { ref in ClosetView(catKey: ref.key) }
         .sheet(isPresented: $showBackdrops) { BackdropSheet() }
         .sheet(isPresented: $store.showYou) { YouView() }
@@ -58,16 +57,9 @@ struct MirrorView: View {
         } message: {
             Text(store.lastGenError ?? "")
         }
-        .confirmationDialog("Anything else on the fit", isPresented: $showAnything, titleVisibility: .visible) {
-            ForEach(anythingCats) { cat in
-                Button("\(cat.icon)  \(cat.label)") { store.closetCat = CatRef(key: cat.key) }
-            }
-            Button("💇  A new cut") { store.closetCat = CatRef(key: "hair") }
-            Button("🖼  Standing in…") { showBackdrops = true }
-        }
     }
 
-    // MARK: top bar — crest, reel, you
+    // MARK: top bar — crest, stores, you
 
     private var topBar: some View {
         HStack {
@@ -80,68 +72,99 @@ struct MirrorView: View {
                 Text("FITCHECK")
                     .font(.system(size: 17, weight: .black))
                     .tracking(0.5)
-                    .foregroundStyle(Color(light: 0xf2f0ea, dark: 0xf2f0ea))
+                    .foregroundStyle(T.label)
             }
             Spacer()
             HStack(spacing: 8) {
-                Button {
-                    store.showStores = true
-                } label: {
+                Button { store.showStores = true } label: {
                     Text(store.catalog.isEmpty ? "Stores" : "Stores · \(store.catalog.count)")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color(light: 0xf2f0ea, dark: 0xf2f0ea))
+                        .foregroundStyle(T.label)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 34)
-                        .background(.black.opacity(0.3), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.45), lineWidth: 1))
+                        .background(T.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(T.sep, lineWidth: 1))
                 }
-
                 Button { store.showYou = true } label: {
                     Group {
                         if let p = store.activePhoto {
                             ItemThumb(id: p.id, maxDim: 220)
                         } else {
-                            T.card2
+                            Image(systemName: "person.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(T.label3)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(T.card2)
                         }
                     }
                     .frame(width: 34, height: 34)
                     .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
+                    .overlay(Circle().strokeBorder(store.activePhoto == nil ? T.tint : T.sep, lineWidth: store.activePhoto == nil ? 2 : 1))
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .padding(.bottom, 40)
-        .background(LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom))
+        .padding(.top, 4)
     }
 
-    // MARK: the tray — "On the fit"
+    // MARK: selector cards
 
-    private var tray: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("ON THE FIT")
-                .font(.system(size: 12, weight: .semibold))
-                .tracking(1.6)
-                .foregroundStyle(.white.opacity(0.78))
-                .padding(.bottom, 12)
+    private func categoryCard(_ cat: Category) -> some View {
+        let count = store.itemsIn(cat.key).count
+        let picked = store.sel[cat.key]?.count ?? 0
+        return card(icon: cat.icon, label: cat.label,
+                    subtitle: count == 0 ? "Nothing yet" : "\(count) item\(count == 1 ? "" : "s")\(picked > 0 ? " · \(picked) on the fit" : "")",
+                    active: picked > 0) {
+            store.closetCat = CatRef(key: cat.key)
+        }
+    }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(primary, id: \.self) { key in
-                        slot(catByKey(key))
-                    }
-                    ForEach(extraCats) { cat in
-                        slot(cat)
-                    }
-                    if !store.hairPresets.isEmpty || !(store.sel["hair"]?.isEmpty ?? true) {
-                        hairSlot
-                    }
-                    anythingSlot
+    private var hairCard: some View {
+        let picked = store.hairPresets.count + (store.sel["hair"]?.count ?? 0)
+        let label = HAIR_PRESETS.first { store.hairPresets.contains($0.id) }?.label
+        return card(icon: "💇", label: "A new cut",
+                    subtitle: picked > 0 ? (label ?? "On the fit") : "Your own hair",
+                    active: picked > 0) {
+            store.closetCat = CatRef(key: "hair")
+        }
+    }
+
+    private var backdropCard: some View {
+        let bd = store.backdrop.flatMap { backdropById($0)?.label }
+        return card(icon: "🖼", label: "Standing in",
+                    subtitle: bd ?? "Your own background",
+                    active: bd != nil) {
+            showBackdrops = true
+        }
+    }
+
+    private func card(icon: String, label: String, subtitle: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(icon).font(.system(size: 22))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(T.label)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(active ? T.tint : T.label3)
+                        .lineLimit(1)
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.bottom, 18)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+            .background(T.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(active ? T.tint : T.sep, lineWidth: active ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+    }
 
+    // MARK: bottom tray — CTA + the lookbook
+
+    private var bottomTray: some View {
+        VStack(spacing: 10) {
             Button {
                 if store.generating { store.showGenerating = true }   // back to the progress screen (Stop lives there)
                 else { store.startGeneration() }
@@ -149,124 +172,54 @@ struct MirrorView: View {
                 Text(store.generating ? makingLabel : store.ctaLabel)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .frame(maxWidth: .infinity, minHeight: 52)
                     .background(store.anySelection || store.generating ? T.tint : T.tint.opacity(0.45),
-                                in: RoundedRectangle(cornerRadius: 16))
+                                in: RoundedRectangle(cornerRadius: 14))
             }
             .disabled(!store.anySelection && !store.generating)
 
-            Text(store.ctaSub)
+            Text(ctaSubLine)
                 .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(T.label3)
                 .frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
-                .padding(.top, 9)
+
+            if !store.looks.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("YOUR LOOKS · \(store.looks.count)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .tracking(1.2)
+                        .foregroundStyle(T.label3)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(store.looks) { look in
+                                ItemThumb(id: look.id, maxDim: 220)
+                                    .frame(width: 64, height: 84)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(T.sep, lineWidth: 1))
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        store.reelBrowseStart = look.id
+                                        store.showReel = true
+                                    }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 80)
-        .padding(.bottom, 10)
-        .background(
-            LinearGradient(stops: [.init(color: .clear, location: 0),
-                                   .init(color: .black.opacity(0.58), location: 0.34),
-                                   .init(color: .black.opacity(0.82), location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-        )
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(.thinMaterial)
+        .overlay(alignment: .top) { T.sep.frame(height: 0.5) }
     }
 
-    private func slot(_ cat: Category) -> some View {
-        let chosen = store.itemsIn(cat.key).filter { store.isSelected($0) }
-        return VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topTrailing) {
-                if let first = chosen.first {
-                    ItemThumb(id: first.id, maxDim: 220)
-                        .frame(width: 86, height: 86)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(T.tint, lineWidth: 1.5))
-                    if chosen.count > 1 {
-                        Text("+\(chosen.count - 1)")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .frame(minWidth: 20, minHeight: 20)
-                            .background(T.tint, in: Capsule())
-                            .padding(5)
-                    }
-                } else {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(.white.opacity(0.12))
-                        .frame(width: 86, height: 86)
-                        .overlay(Text(cat.icon).font(.system(size: 24)).opacity(0.75))
-                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.35), lineWidth: 1))
-                }
-            }
-            Text(chosen.first?.displayName ?? cat.label)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color(light: 0xf2f0ea, dark: 0xf2f0ea))
-                .lineLimit(1)
-                .padding(.top, 7)
-                .frame(width: 96, alignment: .leading)   // labels may run into the 10pt gap
-            Text(chosen.first.map { $0.swingTag } ?? "Tap to pick")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.62))
-                .lineLimit(1)
-                .frame(width: 96, alignment: .leading)
-        }
-        .frame(width: 86, alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture { store.closetCat = CatRef(key: cat.key) }
-    }
-
-    private var hairSlot: some View {
-        let presetLabel = HAIR_PRESETS.first { store.hairPresets.contains($0.id) }?.label
-        let count = store.hairPresets.count + (store.sel["hair"]?.count ?? 0)
-        return VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(.white.opacity(0.12))
-                    .frame(width: 86, height: 86)
-                    .overlay(Text("💇").font(.system(size: 24)))
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(T.tint, lineWidth: 1.5))
-                if count > 1 {
-                    Text("+\(count - 1)")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background(T.tint, in: Capsule())
-                        .padding(5)
-                }
-            }
-            Text(presetLabel ?? "A new cut")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color(light: 0xf2f0ea, dark: 0xf2f0ea))
-                .lineLimit(1)
-                .padding(.top, 7)
-            Text("Hair")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.62))
-        }
-        .frame(width: 86)
-        .contentShape(Rectangle())
-        .onTapGesture { store.closetCat = CatRef(key: "hair") }
-    }
-
-    private var anythingSlot: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(.white.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [6]))
-                .frame(width: 86, height: 86)
-                .overlay(Text("＋").font(.system(size: 26, weight: .medium)).foregroundStyle(T.tint))
-            Text("Anything")
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.62))
-                .padding(.top, 7)
-            Text(store.backdrop.flatMap { backdropById($0)?.label } ?? " ")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.62))
-        }
-        .frame(width: 86)
-        .contentShape(Rectangle())
-        .onTapGesture { showAnything = true }
+    private var ctaSubLine: String {
+        if store.activePhoto == nil { return "Add a photo of you first — tap the circle up top." }
+        if store.comboCount == 0 { return "Pick something from a closet above." }
+        return store.ctaSub
     }
 }
 

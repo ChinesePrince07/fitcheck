@@ -38,7 +38,7 @@ struct GeneratingView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 ProgressView(value: Double(prog?.done ?? 0), total: Double(max(prog?.total ?? 1, 1)))
                     .tint(T.tint)
-                Text("About forty seconds each. Every look lands in your reel as it finishes — we'll nudge you when they're done.")
+                Text("About forty seconds each. Every look lands in your looks strip as it finishes — we'll nudge you when they're done.")
                     .font(.system(size: 16))
                     .foregroundStyle(.white.opacity(0.86))
                     .fixedSize(horizontal: false, vertical: true)
@@ -83,13 +83,15 @@ struct GeneratingView: View {
 struct ReelView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
-    let fresh: [String]            // the just-generated batch — the only thing this viewer shows
+    let ids: [String]              // looks to page through
+    let startId: String?           // open on this one
+    let fresh: Bool                // just-generated batch vs lookbook browse
 
     @State private var currentId: String = ""
     @State private var showDocket = false
 
     private var reelLooks: [Look] {
-        store.looks.filter { fresh.contains($0.id) }
+        store.looks.filter { ids.contains($0.id) }
     }
     private var currentLook: Look? { reelLooks.first { $0.id == currentId } }
     private var position: Int {
@@ -132,7 +134,7 @@ struct ReelView: View {
             }
         }
         .onAppear {
-            currentId = reelLooks.first?.id ?? ""
+            currentId = startId ?? reelLooks.first?.id ?? ""
         }
         .sheet(isPresented: $showDocket) {
             if let look = currentLook { DocketView(look: look) }
@@ -145,7 +147,7 @@ struct ReelView: View {
                 .font(.system(size: 17))
                 .foregroundStyle(.white)
             Spacer()
-            Text("Fresh · \(position) of \(reelLooks.count)")
+            Text(fresh ? "Fresh · \(position) of \(reelLooks.count)" : "\(position) of \(reelLooks.count)")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.white.opacity(0.8))
             Spacer()
@@ -182,14 +184,14 @@ struct ReelView: View {
 
             HStack(spacing: 10) {
                 Button { showDocket = true } label: {
-                    Text("Keep it")
+                    Text(fresh ? "Keep it" : "Details")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(T.tint, in: RoundedRectangle(cornerRadius: 14))
                 }
                 Button { toss() } label: {
-                    Text("Toss it")
+                    Text(fresh ? "Toss it" : "Toss")
                         .font(.system(size: 17))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 50)
