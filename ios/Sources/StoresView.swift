@@ -16,17 +16,15 @@ struct StoresView: View {
     @State private var drawerFilter: String??   // nil = All; .some(name) = that drawer ("" = Unsorted)
     @State private var busy: Set<String> = []
 
-    private var drawers: [String] {
-        var seen: [String] = []
-        for c in store.catalog {
-            let d = c.drawer ?? ""
-            if !seen.contains(d) { seen.append(d) }
-        }
-        return seen
-    }
+    private var drawers: [String] { store.currentDrawers() }
     private var filtered: [CatalogEntry] {
-        guard let f = drawerFilter, let name = f else { return store.catalog.reversed() }   // newest first
-        return store.catalog.filter { ($0.drawer ?? "") == name }.reversed()
+        let base: [CatalogEntry]
+        if let f = drawerFilter, let name = f {
+            base = store.catalog.filter { ($0.drawer ?? "") == name }
+        } else {
+            base = store.catalog
+        }
+        return store.sortedCatalog(base)
     }
 
     var body: some View {
@@ -44,7 +42,10 @@ struct StoresView: View {
                     }
 
                     if !store.catalog.isEmpty {
-                        drawerChips
+                        HStack(alignment: .center) {
+                            drawerChips
+                            sortMenu
+                        }
                         grid
                     } else if !importing {
                         VStack(spacing: 8) {
@@ -140,8 +141,29 @@ struct StoresView: View {
                     chip("\(d.isEmpty ? "Unsorted" : d) · \(count)", selected: drawerFilter == .some(d)) {
                         drawerFilter = .some(d)
                     }
+                    .contextMenu {   // hold a drawer to reorder it — synced like the webapp
+                        Button { store.moveDrawer(d, dir: -1) } label: { Label("Move earlier", systemImage: "arrow.left") }
+                        Button { store.moveDrawer(d, dir: 1) } label: { Label("Move later", systemImage: "arrow.right") }
+                    }
                 }
             }
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort", selection: Binding(get: { store.catalogSort }, set: { store.catalogSort = $0 })) {
+                Text("Added").tag("added")
+                Text("Updated").tag("updated")
+                Text("Name").tag("name")
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(T.label2)
+                .frame(width: 36, height: 36)
+                .background(T.card, in: Circle())
+                .overlay(Circle().strokeBorder(T.sep, lineWidth: 1))
         }
     }
 

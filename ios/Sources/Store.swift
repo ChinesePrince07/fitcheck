@@ -175,6 +175,7 @@ final class Store: ObservableObject {
         activePhotoId = UserDefaults.standard.string(forKey: "fitcheck.activePhoto")
         if !photos.contains(where: { $0.id == activePhotoId }) { activePhotoId = photos.first?.id }
         if let t = UserDefaults.standard.object(forKey: "fitcheck.lastSynced") as? Date { lastSynced = t }
+        drawerOrder = UserDefaults.standard.stringArray(forKey: "fitcheck.drawerOrder") ?? []
     }
 
     func persist() {
@@ -477,6 +478,60 @@ final class Store: ObservableObject {
         scheduleSync()
     }
 
+    // MARK: catalogue sorting + drawer order (port of catalogSort / drawerOrder)
+
+    /// 'added' (import order) | 'updated' (newest touch first) | 'name' (SKU-aware)
+    var catalogSort: String {
+        get { UserDefaults.standard.string(forKey: "fitcheck.catalogSort") ?? "added" }
+        set { UserDefaults.standard.set(newValue, forKey: "fitcheck.catalogSort"); objectWillChange.send() }
+    }
+
+    func sortedCatalog(_ list: [CatalogEntry]) -> [CatalogEntry] {
+        switch catalogSort {
+        case "name":
+            // numeric-aware so SKU codes sort naturally (P450 < P690); blank names sink
+            return list.sorted { a, b in
+                let an = a.name ?? "", bn = b.name ?? ""
+                if an.isEmpty != bn.isEmpty { return !an.isEmpty }
+                return an.localizedStandardCompare(bn) == .orderedAscending
+            }
+        case "updated":
+            return list.sorted { ($0.updatedAt ?? $0.createdAt) > ($1.updatedAt ?? $1.createdAt) }
+        default:
+            return list   // 'added' — leave in catalogue (import) order
+        }
+    }
+
+    @Published var drawerOrder: [String] = []
+
+    /// Drawers that exist, in the user's saved order first, then any new ones by age.
+    func currentDrawers() -> [String] {
+        var present: [String] = []
+        for c in catalog {
+            let d = c.drawer ?? ""
+            if !present.contains(d) { present.append(d) }
+        }
+        var ordered = drawerOrder.filter { present.contains($0) }
+        for d in present where !ordered.contains(d) { ordered.append(d) }
+        return ordered
+    }
+
+    /// Move a drawer one slot earlier (-1) or later (+1).
+    func moveDrawer(_ drawer: String, dir: Int) {
+        var order = currentDrawers()
+        guard let i = order.firstIndex(of: drawer) else { return }
+        let j = i + dir
+        guard j >= 0, j < order.count else { return }
+        order.swapAt(i, j)
+        drawerOrder = order
+        saveDrawerOrder()
+        scheduleSync()
+    }
+
+    private func saveDrawerOrder() {
+        UserDefaults.standard.set(drawerOrder, forKey: "fitcheck.drawerOrder")
+    }
+
     // MARK: sync (metadata-only clothing library, same merge contract as the webapp)
 
     var syncEnabled: Bool { !syncSecret.isEmpty }
@@ -511,7 +566,10 @@ final class Store: ObservableObject {
              "category": c.category ?? "other", "drawer": c.drawer ?? "", "host": c.host ?? "",
              "createdAt": c.createdAt, "updatedAt": c.updatedAt ?? c.createdAt]
         }
-        return ["v": 1, "catalog": catDicts, "items": itemDicts, "deleted": Array(pendingDeleted)]
+        var lib: [String: Any] = ["v": 1, "catalog": catDicts, "items": itemDicts, "deleted": Array(pendingDeleted)]
+        // a preference, not a record set — the server keeps the stored order unless we send a non-empty one
+        if !drawerOrder.isEmpty { lib["drawerOrder"] = drawerOrder }
+        return lib
     }
 
     private var syncing = false
@@ -535,6 +593,10 @@ final class Store: ObservableObject {
     }
 
     private func applyMergedLibrary(_ lib: [String: Any]) async {
+        if let order = lib["drawerOrder"] as? [String], !order.isEmpty {
+            drawerOrder = order
+            saveDrawerOrder()
+        }
         // catalogue: replace local set with the merged one (webapp behavior), keeping local storeUrl
         let oldStoreUrls = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0.storeUrl) })
         if let mergedCat = lib["catalog"] as? [[String: Any]] {
