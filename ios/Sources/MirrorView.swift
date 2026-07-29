@@ -161,25 +161,6 @@ struct MirrorView: View {
 
     private var bottomTray: some View {
         VStack(spacing: 10) {
-            Button {
-                if store.generating { store.showGenerating = true }   // back to the progress screen (Stop lives there)
-                else { store.startGeneration() }
-            } label: {
-                Text(store.generating ? makingLabel : store.ctaLabel)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(store.anySelection || store.generating ? T.tint : T.tint.opacity(0.45),
-                                in: RoundedRectangle(cornerRadius: 14))
-            }
-            .disabled(!store.anySelection && !store.generating)
-
-            Text(ctaSubLine)
-                .font(.system(size: 13))
-                .foregroundStyle(T.label3)
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-
             if !store.looks.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("YOUR LOOKS · \(store.looks.count)")
@@ -204,6 +185,25 @@ struct MirrorView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            Button {
+                if store.generating { store.showGenerating = true }   // back to the progress screen (Stop lives there)
+                else { store.startGeneration() }
+            } label: {
+                Text(store.generating ? makingLabel : store.ctaLabel)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(store.anySelection || store.generating ? T.tint : T.tint.opacity(0.45),
+                                in: RoundedRectangle(cornerRadius: 14))
+            }
+            .disabled(!store.anySelection && !store.generating)
+
+            Text(ctaSubLine)
+                .font(.system(size: 13))
+                .foregroundStyle(T.label3)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)

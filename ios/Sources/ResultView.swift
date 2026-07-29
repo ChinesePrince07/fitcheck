@@ -60,7 +60,7 @@ struct GeneratingView: View {
                     Button {
                         store.showGenerating = false   // generation keeps running
                     } label: {
-                        Text("Back to the mirror")
+                        Text("Back")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Color(light: 0x17150f, dark: 0x17150f))
                             .frame(maxWidth: .infinity, minHeight: 50)
@@ -159,7 +159,7 @@ struct ReelView: View {
 
     private var topBar: some View {
         HStack {
-            Button("Mirror") { dismiss() }
+            Button("Back") { dismiss() }
                 .font(.system(size: 17))
                 .foregroundStyle(.white)
             Spacer()
